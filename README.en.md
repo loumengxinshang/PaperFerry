@@ -16,15 +16,32 @@ A local-first, cross-device reader. Keep your library on an Android phone and re
 
 ## Get started
 
-1. Install the APK on an Android 8.0+ phone. If upgrading from NS2 Reader, export your settings and progress first. Keep the existing installation and its data.
-2. Tap **＋** in 我的书房 and select a dedicated folder in the Android picker. It can contain one book or a whole library. PaperFerry v1.5.0 (build 14) detects titles, editions and volumes automatically. Existing folders keep their grouping. Select a book and a volume to read with sharing turned off.
-3. For a second screen, use a password-protected personal hotspot with trusted devices only. Connect the console and note the gateway IPv4 address and previous proxy settings.
-4. In 服务 on the phone, select that gateway and start the reading service. On this hotspot connection only, set the console proxy to the gateway and the displayed **proxy port** (default 8888). Leave IP and DNS automatic and proxy authentication off.
-5. Reconnect and open the system sign-in window if offered. Choose a book. Tap the center to access view settings, page navigation and bookmarks. When done, stop the service and restore the previous proxy settings.
+Install the APK on an Android 8.0+ phone. Tap **＋** in 我的书房 and choose a folder. PaperFerry groups your books automatically. Tap a book to read on your phone with sharing turned off.
+
+## Connect a Nintendo Switch 2
+
+**On your phone**, turn on a password-protected hotspot and connect your Switch 2 to it. In PaperFerry, tap **服务 → 一键启动阅读服务**. Keep that screen open.
+
+**On your Switch 2**, edit the settings for that hotspot.
+
+| Setting | Value |
+|---|---|
+| IPv4 address | Automatic |
+| DNS | Automatic |
+| Proxy server | **On** |
+| Server | The **IP address to the left of `→ /shelf`** on your phone’s 服务 screen (the hotspot gateway) |
+| Port | The number after **Proxy** (代理) on the same screen. The default is **`8888`** |
+| Proxy authentication | Off |
+
+For example, if your phone shows `192.168.43.1 → /shelf` and `Web 8080 · Proxy 8888`, enter **`192.168.43.1`** for Server and **`8888`** for Port. Use the address shown on your phone.
+
+Save and reconnect. Open the sign-in prompt when it appears to reach your shelf. When done, stop the service on your phone and restore the previous proxy settings.
 
 **Privacy.** The local HTTP shelf has no separate password or encryption. Other clients that can reach it may read your books or change progress and preferences. Share only a dedicated folder. Do not run the service on public networks.
 
 ## Current scope
+
+The current release is **v1.5.0 (build 14)**. Before upgrading, export your settings and progress, stop the service and install the update over the existing app.
 
 PaperFerry reads PDFs and folders of JPEG, PNG or WebP images, including long strips. It supports touch, controllers, rotation, phone remote controls and progress sync. Page buffers are temporary. The phone retains the index, preferences, bookmarks and reading progress. TXT indexing is available. Novel reading, EPUB support and additional devices are future directions.
 
