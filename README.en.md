@@ -41,7 +41,7 @@ Save and reconnect. Open the sign-in prompt when it appears to reach your shelf.
 
 ## Current scope
 
-The current release is **v1.5.0 (build 14)**. Before upgrading, export your settings and progress, stop the service and install the update over the existing app.
+The current release is **v1.5.0 (build 15)**. Before upgrading, export your settings and progress, stop the service and install the update over the existing app. If a sequel appeared as an edition of the original, pull down in 书库 to refresh the library.
 
 PaperFerry reads PDFs and folders of JPEG, PNG or WebP images, including long strips. It supports touch, controllers, rotation, phone remote controls and progress sync. Page buffers are temporary. The phone retains the index, preferences, bookmarks and reading progress. TXT indexing is available. Novel reading, EPUB support and additional devices are future directions.
 

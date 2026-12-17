@@ -112,6 +112,85 @@ final class Catalog {
         }
     }
 
+    // A format directory can carry a complete title after its format label.
+    // Preserve sequel suffixes, including punctuation, when comparing titles.
+    static final class Work {
+        static final Pattern TAG=Pattern.compile("^[\\[【]([^\\]】]+)[\\]】]");
+        static final Pattern SPACE=Pattern.compile("\\s+");
+        final String title,identity,format;
+        Work(String title,String format){
+            this.title=clean(title);this.format=format;identity=identity(this.title);
+        }
+        static String identity(String value){
+            return SPACE.matcher(Normalizer.normalize(value,Normalizer.Form.NFKC).trim())
+                    .replaceAll(" ").toLowerCase(Locale.ROOT);
+        }
+        static String tagged(String name,String label){
+            Matcher tag=TAG.matcher(name.trim().substring(label.length()).trim());
+            if(!tag.find())return "";
+            String value=clean(tag.group(1));
+            return value.isEmpty()||!Auto.version(value).isEmpty()?"":value;
+        }
+        static Work identify(Entry e){
+            String[] path=e.path.split("/");
+            String format="",parent="";
+            for(int i=path.length-2;i>=0;i--){
+                String label=Auto.version(path[i]);
+                if(label.isEmpty())continue;
+                format=label;
+                String title=tagged(path[i],label);
+                if(!title.isEmpty())return new Work(title,label);
+                // A title folder between a collection and its editions.
+                if(i>0&&!Auto.CATEGORY.matcher(path[i-1]).matches()&&
+                        Auto.version(path[i-1]).isEmpty()&&Auto.series(path[i-1],"")==null)
+                    parent=path[i-1];
+                break;
+            }
+            String file=stem(e.name());
+            String title=e.pdf()?tagged(file,edition(file)):"";
+            if(title.isEmpty())title=parent;
+            if(title.isEmpty()){
+                if(!e.pdf()||number(e.name())<0)return null;
+                title=Auto.series(file,"");
+                if(title==null||title.isEmpty()||!Auto.version(title).isEmpty())return null;
+            }
+            return new Work(title,format.isEmpty()?e.versionName:format);
+        }
+        static void separate(Source source){
+            // Compare only within a provisional book. Unrelated grants and
+            // identically named books in separate directories remain distinct.
+            Map<String,List<Entry>> groups=new HashMap<>();
+            for(Entry e:source.files)if(!e.text())
+                groups.computeIfAbsent(e.book,k->new ArrayList<>()).add(e);
+            for(List<Entry> group:groups.values()){
+                if(group.size()<2)continue;
+                Map<String,Work> volumes=new HashMap<>();
+                SortedSet<String> names=new TreeSet<>();
+                for(Entry e:group){
+                    if(volumes.containsKey(e.vol))continue;
+                    Work w=identify(e);
+                    volumes.put(e.vol,w);
+                    if(w!=null)names.add(w.identity);
+                }
+                if(names.size()<2)continue;
+                // Keep the original id on a matching title or, for a container,
+                // the first title in stable order regardless of file traversal.
+                String primary=identity(clean(group.get(0).original));
+                if(!names.contains(primary))primary=names.first();
+                for(Entry e:group){
+                    Work w=volumes.get(e.vol);
+                    if(w==null)continue;
+                    if(!primary.equals(w.identity))e.book=key("work:"+e.book+":"+w.identity);
+                    e.original=w.title;
+                    e.versionName=w.format;
+                    e.version=key(e.book+":default:"+w.format);
+                    e.regrouped=true;
+                    if(e.pdf())e.section="";
+                }
+            }
+        }
+    }
+
     static final class Source {
         final String tree,title,mode;
         final ArrayList<Entry> files=new ArrayList<>();
@@ -142,6 +221,10 @@ final class Catalog {
         final long size,modified;
         int width,height;
         String id,book,version,vol,versionName,original,problem="",section="";
+        // Store a verified previous owner only on volumes affected by a split.
+        // This lets a reopened index resolve an older shelf or progress backup.
+        String priorBook="",priorEdition="";
+        boolean regrouped;
         long added;
         Entry(String doc,String uri,String relative,long size,long modified){
             this.doc=doc;this.uri=uri;this.path=relative;this.size=size;this.modified=modified;
@@ -154,11 +237,14 @@ final class Catalog {
             version=j.getString("version");vol=j.getString("vol");versionName=j.getString("label");
             original=j.getString("original");added=j.optLong("added");problem=j.optString("error");
             section=j.optString("section");
+            priorBook=j.optString("priorBook");priorEdition=j.optString("priorEdition");
         }
         JSONObject json(){
-            return obj("doc",doc,"uri",uri,"path",path,"size",size,"time",modified,
+            JSONObject out=obj("doc",doc,"uri",uri,"path",path,"size",size,"time",modified,
                     "w",width,"h",height,"id",id,"added",added,"book",book,"version",version,"vol",vol,
                     "label",versionName,"original",original,"error",problem,"section",section);
+            if(!priorBook.isEmpty())Reading.put(Reading.put(out,"priorBook",priorBook),"priorEdition",priorEdition);
+            return out;
         }
         boolean pdf(){return ext.equals("pdf");}
         boolean text(){return ext.equals("txt");}
@@ -193,8 +279,10 @@ final class Catalog {
                 basis=dirs.get(at);
                 if(directPdf){
                     String series=Auto.series(stem(name()),parent);
+                    String tagged=Work.tagged(stem(name()),edition(stem(name())));
+                    if(series!=null&&!tagged.isEmpty()){series=tagged;regrouped=true;}
                     if(series==null){original=stem(name());basis=doc;}
-                    else if(!series.isEmpty()){original=series;basis+=":series:"+series;}
+                    else if(!series.isEmpty()){original=series;basis+=":series:"+(regrouped?Work.identity(series):series);}
                 }
             }else{
                 // Keep the six legacy layouts and their book/edition identities intact.
@@ -276,6 +364,7 @@ final class Catalog {
     }
     final Map<String,Book> books=new LinkedHashMap<>();
     final Map<String,Volume> volumes=new HashMap<>();
+    final Map<String,List<Volume>> reassigned=new LinkedHashMap<>();
     final Map<String,Entry> docs=new HashMap<>();
     final List<Source> sources;
     int repeats;
@@ -290,7 +379,10 @@ final class Catalog {
             Edition ed=book.find(e.version);
             if(ed==null){ed=new Edition(book,e);book.versions.add(ed);}
             Volume vol=volumes.get(e.vol);
-            if(vol==null){vol=new Volume(ed,e,source);volumes.put(vol.id,vol);ed.volumes.add(vol);}
+            if(vol==null){
+                vol=new Volume(ed,e,source);volumes.put(vol.id,vol);ed.volumes.add(vol);
+                if(!e.priorBook.isEmpty())reassigned.computeIfAbsent(e.priorBook,k->new ArrayList<>()).add(vol);
+            }
             if(!e.problem.isEmpty())vol.issue=e.problem;
             vol.pages.add(e);vol.bytes+=Math.max(0,e.size);
         }

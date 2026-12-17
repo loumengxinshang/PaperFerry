@@ -11,6 +11,7 @@ import android.view.*;
 import android.widget.TextView;
 import java.util.*;
 import java.util.function.BooleanSupplier;
+import org.json.JSONObject;
 import org.junit.Test;
 import org.junit.runner.RunWith;
 import org.robolectric.*;
@@ -183,6 +184,104 @@ public class ImportTest {
         assertEquals(first.books.keySet(),next.books.keySet());
         assertEquals(first.volumes.keySet(),next.volumes.keySet());
         assertEquals(2,new Catalog(Arrays.asList(first.sources.get(0),next.sources.get(0))).repeats);
+    }
+    @Test public void sequelIsASeparateBookNotAnotherFormat()throws Exception{
+        Catalog c=index("合集","PDF单页[孤岛 单行本1-14卷][出版社]/Vol_01.pdf",
+                "PDF双页[孤岛 单行本1-14卷][出版社]/Vol_01.pdf",
+                "PDF单页[孤岛：RE 单行本1-16卷][出版社]/Vol_01.pdf",
+                "PDF双页[孤岛:re 单行本1-16卷][出版社]/Vol_01.pdf");
+        assertEquals(2,c.books.size());
+        assertEquals(4,c.volumes.size());
+        for(Book b:c.books.values()){
+            assertEquals(2,b.versions.size());
+            assertFalse(b.versions.get(0).volumes.get(0).joined);
+            assertTrue(b.versions.get(1).volumes.get(0).joined);
+            for(Edition e:b.versions){
+                assertEquals(1,e.volumes.size());
+                assertEquals(b.title.equals("孤岛"),!e.volumes.get(0).order.contains("RE")&&!e.volumes.get(0).order.contains("re"));
+            }
+        }
+    }
+    @Test public void nestedCollectionsAndFlatVolumes()throws Exception{
+        for(Catalog c:Arrays.asList(
+                index("书库","合集/孤岛/PDF单页/01.pdf","合集/孤岛/PDF双页/01.pdf",
+                        "合集/孤岛：RE/PDF单页/01.pdf","合集/孤岛：RE/PDF双页/01.pdf"),
+                index("合集","[孤岛][作者]Vol_01.pdf","双页[孤岛][作者]Vol_01.pdf",
+                        "[孤岛：RE][作者]Vol_01.pdf","双页[孤岛：RE][作者]Vol_01.pdf"),
+                index("合集","PDF单页/[孤岛][作者]Vol_01.pdf","PDF双页/[孤岛][作者]Vol_01.pdf",
+                        "PDF单页/[孤岛：RE][作者]Vol_01.pdf","PDF双页/[孤岛：RE][作者]Vol_01.pdf"))){
+            assertEquals(2,c.books.size());
+            assertEquals(2,book(c,"孤岛").versions.size());
+            assertEquals(2,book(c,"孤岛：RE").versions.size());
+        }
+    }
+    @Test public void splitKeepsVolumeProgressNotesAndCoversAcrossReloads()throws Exception{
+        Files tree=new Files("PDF单页/[孤岛][作者]Vol_01.pdf","PDF单页/[孤岛：RE][作者]Vol_01.pdf");
+        Source initial=tree.scan("合集",AUTO,new Catalog(Collections.emptyList()));
+        // Reconstruct the old index with a single book and a shared edition.
+        String original=key("book:root"),shared=key("old single");
+        for(Entry e:initial.files){e.book=original;e.version=shared;e.original="合集";}
+        java.io.File dir=java.nio.file.Files.createTempDirectory("split-test").toFile();
+        Library db=new Library(dir,null);
+        db.update(initial);
+        assertEquals(1,db.index.books.size());
+        int step=0;
+        for(Entry e:initial.files){
+            int page=e.name().contains("RE")?19:7;
+            JSONObject p=Records.obj("book",original,"edition",shared,"vol",e.vol,"page",page,"total",30);
+            assertTrue(db.commit(key("writer"),"phone",++step,db.revision(original),p).getBoolean("saved"));
+            assertTrue(db.mark(p));
+        }
+        String mark=db.record(original).getJSONArray("marks").getJSONObject(1).getString("id");
+        db.change(original,"note",Records.obj("id",mark,"note","续作书签"));
+        db.change(original,"favorite",true);
+        db.change(original,"cover",initial.files.get(1).vol);
+        db.settings("ns",original,Records.obj("paper",3),false);
+        JSONObject oldBackup=db.backup(false);
+        db.update(tree.scan("合集",AUTO,db.index));
+        String sequel=book(db.index,"孤岛：RE").id;
+        assertNotEquals(original,sequel);
+        for(int i=0;i<3;i++){
+            db=new Library(dir,null);
+            db.update(tree.scan("合集",AUTO,db.index));
+            assertEquals(2,db.view(true).getJSONArray("books").length());
+            assertEquals(2,db.view(false).getJSONArray("books").length());
+            assertEquals(7,db.last(original).getInt("page"));
+            assertEquals(19,db.last(sequel).getInt("page"));
+            assertEquals(1,db.record(original).getJSONObject("positions").length());
+            assertEquals(1,db.record(sequel).getJSONObject("positions").length());
+            assertEquals(1,db.record(original).getJSONArray("marks").length());
+            assertEquals(1,db.record(sequel).getJSONArray("marks").length());
+            assertEquals("续作书签",db.record(sequel).getJSONArray("marks").getJSONObject(0).getString("note"));
+            assertTrue(db.record(sequel).getBoolean("favorite"));
+            assertEquals(3,db.prefs("ns",sequel).getInt("paper"));
+            assertFalse(db.record(original).has("cover"));
+            assertEquals(initial.files.get(1).vol,db.record(sequel).getString("cover"));
+            assertEquals(2,db.restore(db.backup(false),false,false));
+            assertEquals(2,db.restore(db.backup(true),true,false));
+        }
+        assertEquals(2,db.restore(oldBackup,false,true));
+        assertEquals(19,db.last(sequel).getInt("page"));
+        db.change(sequel,"favorite",false);
+        db.change(sequel,"reset",true);
+        db.update(tree.scan("合集",AUTO,db.index));
+        assertFalse(db.record(sequel).getBoolean("favorite"));
+        assertFalse(db.last(sequel).has("vol"));
+        assertEquals(7,db.last(original).getInt("page"));
+    }
+    @Test public void selectedEditionWithoutProgressBelongsToItsWork()throws Exception{
+        Files tree=new Files("PDF单页[孤岛]/01.pdf","PDF双页[孤岛：RE]/01.pdf");
+        Source merged=tree.scan("合集",AUTO,new Catalog(Collections.emptyList()));
+        String root=key("book:root");
+        for(Entry e:merged.files){e.book=root;e.original="合集";}
+        String chosen=merged.files.get(1).version;
+        Library db=new Library(java.nio.file.Files.createTempDirectory("pending-edition").toFile(),null);
+        db.update(merged);
+        db.change(root,"edition",chosen);
+        db.update(tree.scan("合集",AUTO,db.index));
+        assertFalse(db.record(root).has("edition"));
+        assertEquals(chosen,db.record(book(db.index,"孤岛：RE").id).getString("edition"));
+        assertEquals(1,db.restore(db.backup(false),false,false));
     }
     @Test public void existingGrantsKeepTheirGroupingAndFilters()throws Exception{
         Files f=new Files("A/01.pdf","B/02.pdf","notes.txt");

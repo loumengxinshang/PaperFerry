@@ -38,6 +38,7 @@ final class Scan {
     }
     Source run(Node root)throws Exception{
         walk(root,"",new ArrayList<>());
+        Work.separate(result);
         reconcile();
         result.scanned=System.currentTimeMillis();
         listener.progress(result.files.size(),visited.size(),skipped);
@@ -86,7 +87,7 @@ final class Scan {
             if(before!=null){
                 if(previous!=null&&!previous.mode.equals(result.mode))continue;
                 matches.put(e.doc,before);
-                if(!old.containsKey(e.doc)){
+                if(!old.containsKey(e.doc)&&!e.regrouped){
                     e.original=before.original;e.section=before.section;e.versionName=before.versionName;
                 }
             }else if(e.size>0&&e.modified>0)fresh.computeIfAbsent(e.fingerprint(),k->new ArrayList<>()).add(e);
@@ -123,6 +124,13 @@ final class Scan {
             e.book=bookKeys.getOrDefault(e.book,e.book);
             e.version=versionKeys.getOrDefault(e.version,e.version);
             e.vol=volumeKeys.getOrDefault(e.vol,e.vol);
+            if(m!=null&&m.vol.equals(e.vol)&&m.doc.equals(e.doc)){
+                if(!m.priorBook.isEmpty()){
+                    e.priorBook=m.priorBook;e.priorEdition=m.priorEdition;
+                }else if(e.regrouped&&(!m.book.equals(e.book)||!m.version.equals(e.version))){
+                    e.priorBook=m.book;e.priorEdition=m.version;
+                }
+            }
         }
     }
     private static Map<String,String> unique(Map<String,Set<String>> changes,Set<String> live){

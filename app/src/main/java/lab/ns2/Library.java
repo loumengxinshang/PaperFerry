@@ -43,7 +43,7 @@ final class Library {
                 JSONObject r=object(object(existing,"books"),book);
                 for(String device:Arrays.asList("phone","ns"))validate(object(r,device),device.equals("phone"),true);
             }
-            data=existing;
+            data=realign(existing,index,false);
         }
         catch(Exception invalid){locked=true;warning="阅读数据异常，已保护旧文件，请从备份恢复";}
     }
@@ -76,8 +76,101 @@ final class Library {
     synchronized void replace(List<Source> sources)throws IOException{
         require(!indexLocked,"索引异常，请先保护并恢复原数据");
         Catalog next=new Catalog(sources);
+        JSONObject aligned=locked?data:realign(data,next,false);
         write("index.json",obj("sources",Catalog.serialize(sources)));
         index=next;foregroundVolume="";structure++;generation++;
+        // The index carries old ownership, so an interrupted second write can
+        // be replayed safely on startup without moving a bookmark twice.
+        if(aligned!=data){
+            data=aligned;
+            write("shelf.json",data);
+        }
+    }
+
+    /** Only move records whose exact volume and previous edition are known.
+     * Volume numbers, display names and file sizes are not identity keys. */
+    private static JSONObject realign(JSONObject input,Catalog catalog,boolean backup){
+        if(catalog.reassigned.isEmpty()||!input.has("books"))return input;
+        JSONObject next=copy(input),books=object(next,"books");
+        Set<String> refresh=new HashSet<>();
+        boolean changed=false;
+        for(Map.Entry<String,List<Volume>> row:catalog.reassigned.entrySet()){
+            String from=row.getKey();
+            JSONObject old=books.optJSONObject(from);
+            if(old==null)continue;
+            JSONObject positions=object(old,"positions");
+            Map<String,Volume> moved=new HashMap<>();
+            boolean resume=old.has("last");
+            for(Volume v:row.getValue()){
+                String to=v.edition.book.id;
+                Entry e=v.entry(1);
+                boolean split=!to.equals(from);
+                if(!backup&&split&&!books.has(to)){
+                    JSONObject inherited=ensure(books,to);
+                    for(String key:Arrays.asList("favorite","group","phone","ns","removed"))
+                        if(old.has(key))put(inherited,key,old.opt(key));
+                    changed=true;
+                }
+                // An edition can be selected before any page has been read.
+                Book remaining=catalog.books.get(from);
+                if(e.priorEdition.equals(old.optString("edition"))&&
+                        (remaining==null||remaining.find(e.priorEdition)==null)){
+                    old.remove("edition");
+                    JSONObject dest=ensure(books,to);
+                    if(!dest.has("edition"))put(dest,"edition",v.edition.id);
+                    changed=true;
+                }
+                if(split&&v.id.equals(old.optString("cover"))){
+                    JSONObject dest=ensure(books,to);
+                    if(!dest.has("cover"))put(dest,"cover",v.id);
+                    old.remove("cover");changed=true;
+                }
+                JSONObject saved=positions.optJSONObject(v.id);
+                if(saved!=null&&v.id.equals(saved.optString("vol"))&&from.equals(saved.optString("book"))
+                        &&e.priorEdition.equals(saved.optString("edition"))){
+                    JSONObject dest=ensure(books,to),target=ensure(dest,"positions");
+                    JSONObject existing=target.optJSONObject(v.id);
+                    if(split)positions.remove(v.id);
+                    if(existing==null||!split||saved.optLong("rev")>existing.optLong("rev")){
+                        put(saved,"book",to);put(saved,"edition",v.edition.id);
+                        put(target,v.id,saved);
+                    }
+                    if(!backup){
+                        if(split)object(old,"labels").remove(v.id);
+                        put(ensure(dest,"labels"),v.id,v.edition.book.title+" · "+v.edition.name+" · "+v.caption());
+                    }
+                    if(resume){refresh.add(from);refresh.add(to);}
+                    changed=true;
+                }
+                moved.put(v.id,v);
+            }
+            JSONArray marks=array(old,"marks"),keep=new JSONArray();
+            for(int i=0;i<marks.length();i++){
+                JSONObject mark=marks.optJSONObject(i);
+                Volume v=mark==null?null:moved.get(mark.optString("vol"));
+                if(v==null||!v.entry(1).priorEdition.equals(mark.optString("edition"))){
+                    keep.put(marks.opt(i));continue;
+                }
+                String to=v.edition.book.id;
+                put(mark,"edition",v.edition.id);changed=true;
+                if(to.equals(from)){keep.put(mark);continue;}
+                JSONObject dest=ensure(books,to);
+                JSONArray destMarks=array(dest,"marks");
+                destMarks.put(mark);put(dest,"marks",destMarks);
+            }
+            if(old.optJSONArray("marks")!=null)put(old,"marks",keep);
+        }
+        for(String id:refresh){
+            JSONObject record=object(books,id),positions=object(record,"positions"),latest=null;
+            for(String vol:keys(positions)){
+                JSONObject position=object(positions,vol);
+                if(latest==null||position.optLong("rev")>latest.optLong("rev"))latest=position;
+            }
+            if(latest==null){record.remove("last");record.remove("edition");continue;}
+            put(record,"last",latest);put(record,"edition",latest.optString("edition"));
+            put(record,"rev",Math.max(record.optLong("rev"),latest.optLong("rev")));
+        }
+        return changed?next:input;
     }
     synchronized void update(Source source)throws IOException{
         List<Source> list=new ArrayList<>(index.sources);
@@ -484,6 +577,7 @@ final class Library {
         require("NS2-Reader/1".equals(input.optString("format"))&&
                 (config?"config":"progress").equals(input.optString("kind"))&&input.optJSONObject("books")!=null,"备份类型或格式不匹配");
         subset(input,config?Arrays.asList("format","kind","books","ns","phone","app","mapping"):Arrays.asList("format","kind","books"));
+        input=realign(input,index,true);
         JSONObject next=copy(data),all=ensure(next,"books"),books=object(input,"books");
         if(config)for(String target:new String[]{"ns","phone"}){
             require(input.optJSONObject(target)!=null,"缺少配置");
