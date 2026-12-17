@@ -11,7 +11,7 @@
 .\gradlew.bat :app:lintRelease :app:smokeJvm
 ```
 
-第一条命令生成 `app/build/outputs/apk/release/app-release-unsigned.apk`。第二条运行静态检查和五个 Robolectric 测试。其他系统可使用 `./gradlew`。也可用 `.\scripts\build.ps1 -Check` 一次完成。首次测试所需库准备好后可加 `-Offline`。没有提供私钥。签名不同的构建无法直接覆盖现有发行包，建议在隔离环境测试。
+第一条命令生成 `app/build/outputs/apk/release/app-release-unsigned.apk`。第二条运行静态检查和 Robolectric 测试，包含手机导入与自动分组。其他系统可使用 `./gradlew`。也可用 `.\scripts\build.ps1 -Check` 一次完成。首次测试所需库准备好后可加 `-Offline`。没有提供私钥。签名不同的构建无法直接覆盖现有发行包，建议在隔离环境测试。
 
 ## 维护者复核
 

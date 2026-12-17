@@ -17,7 +17,7 @@ A local-first, cross-device reader. Keep your library on an Android phone and re
 ## Get started
 
 1. Install the APK on an Android 8.0+ phone. If upgrading from NS2 Reader, export your settings and progress first. Keep the existing installation and its data.
-2. Tap **＋** in 我的书房, choose the appropriate library layout, and grant access to a dedicated folder using the Android system picker. For a folder containing several comics choose 仅漫画. Select a book and a volume. You can read on the phone with sharing turned off.
+2. Tap **＋** in 我的书房 and select a dedicated folder in the Android picker. It can contain one book or a whole library. PaperFerry v1.5.0 (build 14) detects titles, editions and volumes automatically. Existing folders keep their grouping. Select a book and a volume to read with sharing turned off.
 3. For a second screen, use a password-protected personal hotspot with trusted devices only. Connect the console and note the gateway IPv4 address and previous proxy settings.
 4. In 服务 on the phone, select that gateway and start the reading service. On this hotspot connection only, set the console proxy to the gateway and the displayed **proxy port** (default 8888). Leave IP and DNS automatic and proxy authentication off.
 5. Reconnect and open the system sign-in window if offered. Choose a book. Tap the center to access view settings, page navigation and bookmarks. When done, stop the service and restore the previous proxy settings.

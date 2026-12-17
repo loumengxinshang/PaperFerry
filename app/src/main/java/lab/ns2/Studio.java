@@ -26,7 +26,7 @@ final class Studio extends Ui {
     final ArrayDeque<String> trail=new ArrayDeque<>();
     final ArrayDeque<Integer> offsets=new ArrayDeque<>();
     final String[] tabs={"我的书房","书库","服务","设置"};
-    String page="home",focus="",category="全部",search="",group="",importMode="mixed";
+    String page="home",focus="",category="全部",search="",group="",importMode=Catalog.AUTO;
     String preferenceTarget="phone",preferenceBook="";
     boolean list,loading,ready,first=true,batch;
     int sort,filter,restoreY;
@@ -70,7 +70,7 @@ final class Studio extends Ui {
         if(state!=null){
             page=state.getString("screen","home");focus=state.getString("focus","");
             category=state.getString("category","全部");search=state.getString("search","");filter=state.getInt("filter",0);
-            group=state.getString("bookGroup","");importMode=state.getString("importMode","mixed");
+            group=state.getString("bookGroup","");importMode=state.getString("importMode",Catalog.AUTO);
             preferenceBook=state.getString("prefBook","");preferenceTarget=state.getString("prefDevice","phone");
             restoreY=state.getInt("scroll",0);
             ArrayList<String> old=state.getStringArrayList("trail");
@@ -259,11 +259,11 @@ final class Studio extends Ui {
         LinearLayout card=tile(box);card.setGravity(Gravity.CENTER);padding(card,18,30);
         icon(card,"books",60,accent);space(card,0,17);
         label(card,text,18,fg,true).setGravity(Gravity.CENTER);
-        note(card,"选择整理好的书籍子目录即可开始。原书留在原处，随时可解除关联。").setGravity(Gravity.CENTER);
+        note(card,"选一个书籍文件夹，纸渡会自动整理作品和卷册。原书留在原处。").setGravity(Gravity.CENTER);
         space(card,0,12);action(card,"导入文件夹",true,this::importFolder);
     }
     void home(){
-        iconButton(top("我的书房"),"add","快捷导入",this::importFolder);
+        iconButton(top("我的书房"),"add","导入文件夹",this::importFolder);
         List<JSONObject> latest=recent();
         if(!latest.isEmpty()&&options.getBoolean("hero",true)){
             JSONObject b=latest.get(0),p=last(b);
@@ -668,7 +668,7 @@ final class Studio extends Ui {
         top("书库管理");
         LinearLayout box=tile(content);
         label(box,"只读访问",18,fg,true);
-        note(box,"请在 Download 下选择整理好的子目录。混合来源按一级书籍文件夹分组，每个 TXT 单独建索引。");
+        note(box,"选择专用书籍文件夹，自动识别漫画、版本和卷册。TXT 仅建立索引。");
         action(box,"导入文件夹",true,this::importFolder);space(box,0,8);
         pair(box,"增量检查",()->scan(null,false),"完整扫描",()->scan(null,true));
         scanState=note(box,store.status);
@@ -715,14 +715,22 @@ final class Studio extends Ui {
                 confirm("关联已有进度和书签",place(from)+" → "+names.get(i)+"\n请确认该文件版本相同，已有目标进度不会被覆盖。","关联",()->
                         mutate(()->lib.relink(from,all.get(i).id,n),null))));
     }
-    static final String[] MODES={"mixed","categories","comic","text","book","versions"};
-    static final String[] LABELS={"混合书架 · 一级目录为作品","分类父目录 · 分类下一级为作品","仅漫画","仅小说 · TXT 索引","单本作品目录","按书内一级子目录分版本"};
-    String modeName(String mode){return LABELS[Math.max(0,Arrays.asList(MODES).indexOf(mode))];}
+    String modeName(String mode){
+        switch(mode){
+            case "categories":return "按分类整理";
+            case "comic":return "仅漫画";
+            case "text":return "仅 TXT";
+            case "book":return "单本作品";
+            case "versions":return "按子目录分版本";
+            case "mixed":return "混合书架";
+            default:return "自动识别";
+        }
+    }
     void importFolder(){
         if(lib.requiresIndexRecovery()){
             confirm("重新建立目录索引","原索引格式异常。先在应用内另存受损索引，再重新关联书籍目录。原书与阅读记录不变。","继续",
                     ()->mutate(lib::startIndexRecovery,this::importFolder));
-        }else choose("选择目录结构",LABELS,n->pick(MODES[n]));
+        }else pick(Catalog.AUTO);
     }
     void pick(String mode){
         importMode=mode;a.startActivityForResult(PhoneStore.picker(false),31);
@@ -732,7 +740,7 @@ final class Studio extends Ui {
             if(!live())return;
             toast(msg.isEmpty()?store.status:msg);reload();
         });
-        if(add!=null&&!page.equals("sources"))go("sources");else toast("正在检查书库");
+        if(store.scanning.get())toast(add==null?"正在检查书库":"正在识别书籍…");
     }
     void result(int request,int code,Intent data){
         if(code!=Activity.RESULT_OK||data==null||data.getData()==null)return;

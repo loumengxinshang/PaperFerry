@@ -141,15 +141,16 @@ final class PhoneStore {
             try{
                 Library lib=await();
                 List<Source> roots=new ArrayList<>(lib.index.sources);
+                Scan.Node selected=null;
                 if(add!=null){
                     rootId(add);
-                    require(Arrays.asList("mixed","categories","comic","text","book","versions").contains(mode),"请重新选择分类方式");
+                    String layout=importLayout(roots,add.toString(),mode);
                     boolean had=granted(add);
                     try{
                         resolver.takePersistableUriPermission(add,Intent.FLAG_GRANT_READ_URI_PERMISSION);
-                        Scan.Node n=new Saf(add).root();
+                        selected=new Saf(add).root();
                         roots.clear();
-                        roots.add(new Source(add.toString(),n.name,mode));
+                        roots.add(new Source(add.toString(),selected.name,layout));
                     }catch(Exception e){if(!had)release(add);throw e;}
                 }
                 for(Source src:roots){
@@ -157,7 +158,7 @@ final class PhoneStore {
                     try{
                         if(!granted(tree))throw new SecurityException();
                         Saf provider=new Saf(tree);
-                        Scan.Node root=provider.root();
+                        Scan.Node root=selected!=null?selected:provider.root();
                         Scan job=new Scan(new Source(src.tree,root.name,src.mode),provider,lib.index,full,
                                 (files,folders,skipped)->status="正在扫描 · "+(totalFiles+files)+" 个文件 · "+folders+" 个目录");
                         Source result=job.run(root);
@@ -179,10 +180,21 @@ final class PhoneStore {
                         (moved>0?" · "+moved+" 项重新定位":"")+(uncertain>0?" · "+uncertain+" 项需手动定位":"")+
                         (missing>0?" · "+missing+" 个旧文件未找到，原记录保留":"")+
                         (errors>0?" · "+errors+" 项异常":"")+(msg.isEmpty()?"":"\n"+msg);
+                if(add!=null&&msg.isEmpty()&&missing==0&&uncertain==0){
+                    status=totalFiles==0?"未找到支持的文件，请选择含 PDF、图片或 TXT 的文件夹":
+                            "导入完成 · 书库共 "+lib.index.books.size()+" 本"+(errors>0?" · "+errors+" 个文件异常":"");
+                }
             }catch(Exception e){msg=error(e);status=msg;}
             finally{scanning.set(false);}
             String report=msg;main.post(()->done.finish(report));
         });
+    }
+    // Picking an existing grant again is a refresh, including old opt-in filters.
+    static String importLayout(List<Source> sources,String tree,String requested){
+        for(Source source:sources)if(source.tree.equals(tree))return source.mode;
+        require(Arrays.asList(AUTO,"mixed","categories","comic","text","book","versions").contains(requested),
+                "请重新选择书籍文件夹");
+        return requested;
     }
     // Check the destination tree BEFORE creating a document. Only a known,
     // distinct local directory can receive exports. Source grants stay read-only.

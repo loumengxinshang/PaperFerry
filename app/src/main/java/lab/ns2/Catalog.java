@@ -15,6 +15,7 @@ import static lab.ns2.Records.obj;
  * The UI and wire protocol use opaque identities, never display names as keys.
  */
 final class Catalog {
+    static final String AUTO="auto";
     private static final Pattern EXT = Pattern.compile("(?i)\\.(pdf|jpe?g|png|webp|txt)$");
     private static final Pattern END = Pattern.compile(
         "(?i)(?:vol(?:ume)?[. _-]*|第\\s*|(?:^|[^0-9]))([0-9]{1,7})\\s*(?:卷|巻|话|話|章|集|回|册)?\\s*[\\]】）)]?\\s*$");
@@ -77,6 +78,40 @@ final class Catalog {
     }
     static boolean joined(String s){return s.matches("(?iu).*(?:双页|雙頁|跨页|跨頁|spread|double).*");}
 
+    // Resolve each branch independently. A shelf may contain loose PDFs,
+    // category folders and books at the same time. No extra provider queries.
+    static final class Auto {
+        private static final Pattern CATEGORY=Pattern.compile(
+                "(?iu)^(?:漫画|漫畫|小说|小說|书库|书架|图书|绘本|条漫|日漫|国漫|韩漫|美漫|轻小说|comics?|manga|novels?|books?)$");
+        private static final Pattern VERSION=Pattern.compile(
+                "^(?:简体中文|繁体中文|繁體中文|日语版|英语版|中文版|全彩版|单行本版|.+出版社|.+汉化组)$");
+        private static final String DIGITS="[0-9一二三四五六七八九十百千零〇两]+";
+        private static final String UNIT="[卷巻话話章集回册冊部篇季]";
+        private static final Pattern SEQUENCE=Pattern.compile(
+                "(?iu)(?:第\\s*"+DIGITS+"\\s*"+UNIT+"?|(?:^"+DIGITS+"|[0-9]+)\\s*"+UNIT+
+                "|(?<![a-z])(?:vol(?:ume)?|ch(?:apter)?|part|卷|话|章)[. _-]*[0-9]+)\\s*$");
+        private static final Pattern NUMERIC=Pattern.compile("^[0-9]{1,7}$");
+        private static final Pattern SUFFIX=Pattern.compile(
+                "(?:[ ._-]+[0-9]{1,4}|(?<![0-9])0[0-9]{1,3}|[\\[【(][0-9]{1,4}[\\]】)])$");
+        private static final Pattern TRAILING=Pattern.compile("[ ._\\-\\[【(]+$");
+        static String version(String folder){
+            String label=edition(folder);
+            return label.isEmpty()&&VERSION.matcher(folder.trim()).matches()?folder.trim():label;
+        }
+        // null denotes a standalone title, "" a volume of its parent.
+        static String series(String name,String parent){
+            String value=Normalizer.normalize(name,Normalizer.Form.NFKC).trim();
+            if(NUMERIC.matcher(value).matches())return "";
+            Matcher part=SEQUENCE.matcher(value);
+            if(!part.find()){
+                part=SUFFIX.matcher(value);
+                if(!part.find())return null;
+            }
+            String prefix=TRAILING.matcher(value.substring(0,part.start())).replaceFirst("");
+            return prefix.equalsIgnoreCase(clean(parent))?"":prefix;
+        }
+    }
+
     static final class Source {
         final String tree,title,mode;
         final ArrayList<Entry> files=new ArrayList<>();
@@ -138,17 +173,39 @@ final class Catalog {
         void classify(Source source,List<String> dirs){
             String[] parts=path.split("/");
             int end=parts.length-1;
-            // The picker can be a mixed shelf, a category parent, or one book.
-            int first=source.mode.equals("categories")&&end>=2?1:0;
-            boolean own=source.mode.equals("book")||end<=first;
             if(text()){
                 original=name();book=key("txt:"+doc);version=book;vol=doc;versionName="TXT";return;
             }
-            original=own?(end==0&&pdf()&&!source.mode.equals("book")?stem(name()):source.title):parts[first];
-            String basis=own?(end==0&&pdf()&&!source.mode.equals("book")?doc:dirs.get(0)):dirs.get(first+1);
+            boolean auto=AUTO.equals(source.mode);
+            int at;
+            String basis;
+            if(auto){
+                at=0;
+                while(at<end&&Auto.CATEGORY.matcher(parts[at].trim()).matches())at++;
+                String parent=at==0?source.title:parts[at-1];
+                boolean directPdf=at==end&&pdf();
+                if(at<end){
+                    // A volume or edition immediately under the grant belongs to that book.
+                    String child=parts[at];
+                    if(Auto.version(child).isEmpty()&&!"".equals(Auto.series(child,parent)))at++;
+                }
+                original=at==0?source.title:parts[at-1];
+                basis=dirs.get(at);
+                if(directPdf){
+                    String series=Auto.series(stem(name()),parent);
+                    if(series==null){original=stem(name());basis=doc;}
+                    else if(!series.isEmpty()){original=series;basis+=":series:"+series;}
+                }
+            }else{
+                // Keep the six legacy layouts and their book/edition identities intact.
+                int first=source.mode.equals("categories")&&end>=2?1:0;
+                at=source.mode.equals("book")||end<=first?0:first+1;
+                boolean loose=end==0&&pdf()&&!source.mode.equals("book");
+                original=loose?stem(name()):at==0?source.title:parts[at-1];
+                basis=loose?doc:dirs.get(at);
+            }
             book=key("book:"+basis);
-            int at=own?0:first+1;
-            String label=at<end?edition(parts[at]):"";
+            String label=at<end?(auto?Auto.version(parts[at]):edition(parts[at])):"";
             boolean explicit=at<end&&(source.mode.equals("versions")||!label.isEmpty());
             if(explicit){
                 if(label.isEmpty())label=parts[at];
