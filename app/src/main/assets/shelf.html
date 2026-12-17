@@ -1,0 +1,40 @@
+<!doctype html>
+<html lang="zh-CN"><head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover">
+<title>纸渡 PaperFerry · 我的书架</title><link rel="stylesheet" href="/shelf.css?run=@RUN@">
+</head>
+<body data-session="@SID@" data-run="@RUN@" data-build="@BUILD@" data-entry="shelf">
+<div id="ambient"></div><div id="ambientNext"></div>
+<div id="shell" hidden>
+<header id="top">
+ <div class="ferry" aria-label="纸渡 PaperFerry"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100" role="img" aria-label="纸渡 PaperFerry"><g transform="translate(2 4) scale(.96)"><path fill="#EDE9DF" d="M47.5 16 L47.5 50 L21 44 Z"/><path fill="#97B3B4" d="M52 16 L77 40 L52 49.5 Z"/><path fill="#97B3B4" d="M6 45 L47.2 54.8 L28 77 Z"/><path fill="#EDE9DF" d="M33 77 L52.5 54 L94 39 Z"/><path fill="#D2DED9" d="M33 77 L94 39 L74 74 Z"/></g></svg><strong>纸渡</strong></div>
+ <nav id="categories"></nav>
+ <button id="phone" aria-label="手机连接状态" title="手机连接状态"><svg viewBox="0 0 24 24"><rect x="6" y="2" width="12" height="20" rx="3"/><path d="M11 19h2"/></svg><i></i></button>
+ <time id="clock"></time>
+ <button id="settings" aria-label="设置"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="3.5"/><path d="M9 3l1-1h4l1 3 2 1 3-1 2 4-2 2v2l2 2-2 4-3-1-2 1-1 3h-4l-1-3-2-1-3 1-2-4 2-2v-2L2 9l2-4 3 1 2-1z"/></svg></button>
+</header>
+<main id="stage"></main>
+<footer id="keys"></footer>
+</div>
+<div id="start"><div class="connect"><div class="ferry"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100" role="img" aria-label="纸渡 PaperFerry"><path fill="#EDE9DF" d="M47.5 16 L47.5 50 L21 44 Z"/><path fill="#97B3B4" d="M52 16 L77 40 L52 49.5 Z"/><path fill="#97B3B4" d="M6 45 L47.2 54.8 L28 77 Z"/><path fill="#EDE9DF" d="M33 77 L52.5 54 L94 39 Z"/><path fill="#D2DED9" d="M33 77 L94 39 L74 74 Z"/></svg><strong>纸渡 PaperFerry</strong></div><p>让故事抵达另一块屏幕。</p><b>正在连接手机…</b><p>请保持阅读服务开启。</p>
+<a href="/shelf?run=@RUN@">重新连接</a><a href="/basic?run=@RUN@">简易阅读</a></div></div>
+<div id="flight" hidden></div>
+<div id="safe" aria-hidden="true"></div>
+<div id="readerSpace">
+<div id="paper" hidden><div id="surface"></div>
+<div id="fine" aria-hidden="true"></div>
+<canvas hidden id="lens" width="0" height="0" aria-hidden="true"></canvas>
+<div id="map" aria-hidden="true" hidden><i></i></div>
+<span id="folio"></span></div>
+<div id="shade" hidden></div><section id="panel" hidden></section>
+<div id="prompt" hidden><div class="popup"><h2></h2><p></p><div class="choices"></div></div></div>
+<div id="toast" role="status" hidden></div>
+</div>
+<script src="/screen.js?run=@RUN@"></script>
+<script src="/input.js?run=@RUN@"></script>
+<script src="/shelf.js?run=@RUN@"></script>
+<script src="/detail.js?run=@RUN@"></script>
+<script src="/reader.js?run=@RUN@"></script>
+<script src="/preferences.js?run=@RUN@"></script>
+<script src="/controls.js?run=@RUN@"></script>
+</body></html>

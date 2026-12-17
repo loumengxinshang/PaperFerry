@@ -1,0 +1,5 @@
+<adaptive-icon xmlns:android="http://schemas.android.com/apk/res/android">
+    <background android:drawable="@color/ferry_ink"/>
+    <foreground android:drawable="@drawable/pf_boat"/>
+    <monochrome android:drawable="@drawable/pf_themed"/>
+</adaptive-icon>

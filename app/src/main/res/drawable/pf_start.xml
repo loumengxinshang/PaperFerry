@@ -1,0 +1,4 @@
+<layer-list xmlns:android="http://schemas.android.com/apk/res/android">
+    <item android:drawable="@color/ferry_ink"/>
+    <item android:drawable="@drawable/pf_boat" android:gravity="center" android:width="180dp" android:height="180dp"/>
+</layer-list>

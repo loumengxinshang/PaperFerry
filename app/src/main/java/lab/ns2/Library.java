@@ -1,0 +1,550 @@
+package lab.ns2;
+
+import java.io.*;
+import java.nio.file.*;
+import java.util.*;
+import org.json.*;
+import static java.nio.charset.StandardCharsets.UTF_8;
+import static lab.ns2.Catalog.*;
+import static lab.ns2.Reading.*;
+import static lab.ns2.Records.obj;
+
+/**
+ * Single-process authority. Independent index and user records keep page commits
+ * small. Writes are serialised by the caller's I/O worker and swapped atomically.
+ */
+final class Library {
+    final File root;
+    final Engine engine;
+    volatile Catalog index=new Catalog(Collections.emptyList());
+    private volatile JSONObject data=obj();
+    volatile long generation;
+    // Only a commit to the same current book and volume may reuse bound phone views.
+    volatile long structure;
+    private String foregroundVolume="";
+    volatile long preferenceVersion,resumeEpoch;
+    volatile String warning="";
+    private boolean locked,indexLocked;
+    final Set<String> retired=new LinkedHashSet<>();
+    Library(File root,Engine engine){
+        this.root=root;this.engine=engine;
+        if(!root.isDirectory()&&!root.mkdirs())warning="无法创建应用数据目录";
+        try{
+            JSONObject existing=read("index.json");
+            require(existing.length()==0||existing.optJSONArray("sources")!=null,"缺少目录索引");
+            index=Catalog.parse(array(existing,"sources"));
+        }
+        catch(Exception invalid){indexLocked=true;warning="目录索引异常，已保护旧文件，请恢复或重新扫描";}
+        try{
+            JSONObject existing=read("shelf.json");
+            require(!existing.has("books")||existing.optJSONObject("books")!=null,"书籍记录异常");
+            for(String device:Arrays.asList("phone","ns"))validate(object(existing,device),device.equals("phone"),false);
+            for(String book:keys(object(existing,"books"))){
+                JSONObject r=object(object(existing,"books"),book);
+                for(String device:Arrays.asList("phone","ns"))validate(object(r,device),device.equals("phone"),true);
+            }
+            data=existing;
+        }
+        catch(Exception invalid){locked=true;warning="阅读数据异常，已保护旧文件，请从备份恢复";}
+    }
+    boolean requiresIndexRecovery(){return indexLocked;}
+    boolean requiresDataRecovery(){return locked;}
+    private void protect(String filename)throws IOException{
+        File file=new File(root,filename);
+        if(file.exists())Files.copy(file.toPath(),new File(root,filename+".damaged-"+UUID.randomUUID()).toPath());
+    }
+    /** Explicit manual recovery retains the damaged metadata and all user progress. */
+    synchronized void startIndexRecovery()throws IOException{
+        if(!indexLocked)return;
+        protect("index.json");indexLocked=false;
+        warning=locked?"阅读记录异常，请恢复备份":"请重新授权原书目录";
+    }
+    JSONObject read(String name)throws Exception{
+        File file=new File(root,name);
+        if(!file.exists())return obj();
+        JSONObject value=new JSONObject(new String(Files.readAllBytes(file.toPath()),UTF_8));
+        require(value.optInt("schema")==1,"不兼容的书库格式");return value;
+    }
+    private void write(String name,JSONObject value)throws IOException{
+        put(value,"schema",1);
+        File tmp=new File(root,name+".new");
+        try(FileOutputStream out=new FileOutputStream(tmp)){
+            out.write(value.toString().getBytes(UTF_8));out.getFD().sync();
+        }
+        Files.move(tmp.toPath(),new File(root,name).toPath(),StandardCopyOption.REPLACE_EXISTING,StandardCopyOption.ATOMIC_MOVE);
+    }
+    synchronized void replace(List<Source> sources)throws IOException{
+        require(!indexLocked,"索引异常，请先保护并恢复原数据");
+        Catalog next=new Catalog(sources);
+        write("index.json",obj("sources",Catalog.serialize(sources)));
+        index=next;foregroundVolume="";structure++;generation++;
+    }
+    synchronized void update(Source source)throws IOException{
+        List<Source> list=new ArrayList<>(index.sources);
+        int i=0;while(i<list.size()&&!list.get(i).tree.equals(source.tree))i++;
+        if(i<list.size())list.set(i,source);else list.add(source);
+        replace(list);
+    }
+    synchronized void remove(String tree)throws IOException{
+        List<Source> list=new ArrayList<>(index.sources);
+        list.removeIf(s->s.tree.equals(tree));replace(list);
+    }
+    private void save(JSONObject next)throws IOException{save(next,null);}
+    private void save(JSONObject next,String volume)throws IOException{
+        require(!locked,"阅读数据受保护，请先恢复备份");
+        write("shelf.json",next);data=next;
+        if(volume==null||!volume.equals(foregroundVolume))structure++;
+        if(volume!=null)foregroundVolume=volume;
+        else foregroundVolume="";
+        generation++;
+    }
+    JSONObject record(String book){return object(object(data,"books"),book);}
+    boolean enabled(String id){return index.books.containsKey(id)&&!record(id).optBoolean("removed");}
+    Volume volume(String id){
+        Volume v=index.volumes.get(id);
+        require(v!=null&&enabled(v.edition.book.id)&&!v.edition.book.novel,"未找到原卷，请在手机重新定位");
+        return v;
+    }
+    String title(Book book){return record(book.id).optString("name",book.title);}
+    JSONObject last(String id){return object(record(id),"last");}
+    long revision(String id){return record(id).optLong("rev");}
+    JSONObject position(Volume volume){return object(object(record(volume.edition.book.id),"positions"),volume.id);}
+    JSONObject prefs(String device,String id){
+        JSONObject local=object(data,device);
+        JSONObject p=copy(DEFAULTS);
+        if(device.equals("phone"))put(p,"theme",2);
+        merge(p,local);return merge(p,object(record(id),device));
+    }
+    synchronized void settings(String device,String book,JSONObject fields,boolean reset)throws IOException{
+        require(device.equals("phone")||device.equals("ns"),"设备无效");
+        require(book.isEmpty()||enabled(book),"书籍不存在");
+        validate(fields,device.equals("phone"),!book.isEmpty());
+        JSONObject next=copy(data);
+        JSONObject scope=book.isEmpty()?next:ensure(ensure(next,"books"),book);
+        if(reset)scope.remove(device);
+        merge(ensure(scope,device),fields);save(next);
+        if(device.equals("ns")&&book.isEmpty()&&prefs("ns","").optInt("resume")!=0)resumeEpoch++;
+        if(device.equals("ns"))preferenceVersion++;
+    }
+    // Validate the entire book-scoped change before replacing any stored preference.
+    synchronized JSONObject viewSettings(String book,JSONObject fields,JSONArray inherit,long version)throws IOException{
+        require(version==preferenceVersion&&enabled(book),"手机已更新设置，请重新核对");
+        validate(fields,false,true);
+        JSONObject next=copy(data),scope=ensure(ensure(ensure(next,"books"),book),"ns");
+        for(String k:keys(fields))require(ReaderSession.VIEW_KEYS.contains(k),"不支持的视图选项");
+        for(int i=0;i<inherit.length();i++){
+            String k=inherit.optString(i);
+            require(ReaderSession.VIEW_KEYS.contains(k)&&!fields.has(k),"无效的继承项");
+            scope.remove(k);
+        }
+        merge(scope,fields);save(next);preferenceVersion++;
+        return obj("version",preferenceVersion,"custom",copy(scope),"prefs",prefs("ns",book));
+    }
+    synchronized void inherit(String device,String id,String key)throws IOException{
+        require(enabled(id)&&DEFAULTS.has(key)&&!GLOBAL_ONLY.contains(key)&&
+                ("ns".equals(device)?!PHONE_ONLY.contains(key):"phone".equals(device)&&!NS_ONLY.contains(key)),"无法恢复该项");
+        JSONObject next=copy(data);
+        object(object(object(next,"books"),id),device).remove(key);
+        save(next);
+        if(device.equals("ns"))preferenceVersion++;
+    }
+    /** Resolve inserted images for display without changing the saved revision or backup. */
+    private JSONObject resolved(JSONObject point){
+        if(point.length()==0)return point;
+        Volume v=index.volumes.get(point.optString("vol"));
+        if(v==null)return put(copy(point),"missing",true);
+        if(v.pdf)return point;
+        int page=v.ordinal(point.optString("image"),point.optInt("page"));
+        if(page<1)return put(copy(point),"missing",true);
+        JSONObject out=copy(point);put(out,"page",page);
+        if(out.has("total"))put(out,"total",v.pages.size());
+        return out;
+    }
+    private JSONObject item(Book b,boolean phone){
+        JSONObject r=record(b.id),last=object(r,"last"),positions=object(r,"positions");
+        boolean finished=false;
+        // Consider every saved volume, including an offline or moved one. Falling
+        // back to an older surviving volume here would silently change the book.
+        Map<String,JSONObject> latest=new HashMap<>();
+        for(String volume:keys(positions)){
+            JSONObject p=object(positions,volume);
+            String version=p.optString("edition");
+            JSONObject previous=latest.get(version);
+            if(previous==null||p.optLong("rev")>previous.optLong("rev"))latest.put(version,p);
+        }
+        JSONArray versions=new JSONArray();
+        for(Edition ed:b.versions){
+            JSONArray vols=new JSONArray();
+            JSONObject recent=latest.get(ed.id);
+            String resume=recent==null?"":recent.optString("vol");
+            Volume active=ed.find(resume);
+            boolean missing=recent!=null&&(active==null||!active.available()||
+                    active.ordinal(recent.optString("image"),recent.optInt("page"))<1);
+            for(Volume v:ed.volumes){
+                JSONObject point=object(positions,v.id);
+                if(v.id.equals(last.optString("vol"))&&last.optBoolean("end")&&v.index+1==ed.volumes.size())
+                    finished=v.pdf||v.pages.size()<=last.optInt("total");
+                String problem=!v.available()?v.source.issue:v.issue;
+                JSONObject row=obj("id",v.id,"stamp",v.stamp,"label",v.label(),"caption",v.caption(),"name",v.name,
+                        "number",v.number,"duplicate",v.duplicate,"gap",v.gap,"issue",problem,
+                        "available",v.available(),"pdf",v.pdf,"strip",v.strip,"joined",v.joined,"pos",resolved(point),
+                        "count",v.pdf?point.optInt("total"):v.pages.size());
+                if(phone){
+                    put(row,"path",v.order);put(row,"bytes",v.bytes);put(row,"source",v.source.title);
+                    put(row,"format",v.pdf?"PDF":b.novel?"TXT":"图片");
+                }
+                vols.put(row);
+            }
+            versions.put(obj("id",ed.id,"name",ed.name,"volumes",vols,"resume",resume,"missing",missing));
+        }
+        String chosen=r.optString("edition",last.optString("edition",b.versions.get(0).id));
+        String cover=r.optString("cover");
+        if(!index.volumes.containsKey(cover))cover=b.versions.get(0).volumes.get(0).id;
+        JSONArray savedMarks=array(r,"marks"),currentMarks=new JSONArray();
+        for(int m=0;m<savedMarks.length();m++)currentMarks.put(resolved(savedMarks.optJSONObject(m)));
+        JSONObject out=obj("id",b.id,"title",r.optString("name",b.title),"novel",b.novel,
+                "favorite",r.optBoolean("favorite"),"added",b.added,"last",resolved(last),"rev",r.optLong("rev"),
+                "finished",finished,"editions",versions,"picked",chosen,"cover",cover,
+                "marks",currentMarks,"prefs",object(r,phone?"phone":"ns"));
+        if(phone){
+            put(out,"group",r.optString("group"));put(out,"related",object(r,"related"));
+            put(out,"original",b.original);
+        }
+        return out;
+    }
+    JSONObject view(boolean phone){
+        long snapshot=generation;
+        ArrayList<Book> books=new ArrayList<>(index.books.values());
+        books.sort((a,b)->natural(title(a),title(b)));
+        JSONArray list=new JSONArray();
+        for(Book b:books)if((phone||!b.novel)&&enabled(b.id))list.put(item(b,phone));
+        return obj("books",list,"prefs",prefs(phone?"phone":"ns",""),"custom",object(data,phone?"phone":"ns"),"generation",snapshot);
+    }
+    static String text(String s,int max){
+        s=s.trim();require(s.length()<=max&&!s.contains("\0"),"文字过长或含无效字符");return s;
+    }
+    synchronized void change(List<String> ids,String field,Object value)throws IOException{
+        JSONObject next=copy(data),books=ensure(next,"books");
+        for(String id:ids){
+            require(index.books.containsKey(id),"作品不存在");
+            Book b=index.books.get(id);
+            JSONObject r=ensure(books,id);
+            switch(field){
+                case "favorite":case "removed":
+                    require(value instanceof Boolean,"无效的选项");put(r,field,value);break;
+                case "name":case "group":
+                    String s=text((String)value,field.equals("name")?160:60);
+                    if(s.isEmpty())r.remove(field);else put(r,field,s);break;
+                case "cover":
+                    require(volume((String)value).edition.book==b,"封面来源错误");put(r,field,value);break;
+                case "edition":
+                    require(b.find((String)value)!=null,"版本不存在");put(r,field,value);break;
+                case "related":{
+                    JSONObject pair=(JSONObject)value;String kind=pair.optString("type"),to=pair.optString("to");
+                    require(kind.matches("前传|续作|外传"),"关系无效");
+                    if(to.isEmpty())ensure(r,field).remove(kind);
+                    else{require(!to.equals(id)&&enabled(to),"作品无效");put(ensure(r,field),kind,to);}
+                    break;
+                }
+                case "history":case "reset":{
+                    long n=next.optLong("counter")+1;put(next,"counter",n);put(r,"rev",n);
+                    r.remove("last");
+                    if(field.equals("reset"))r.remove("positions");
+                    break;
+                }
+                case "note":case "unmark":{
+                    JSONObject edit=(JSONObject)value;
+                    JSONArray old=array(r,"marks"),out=new JSONArray();
+                    for(int i=0;i<old.length();i++){
+                        JSONObject m=old.optJSONObject(i);
+                        if(m.optString("id").equals(edit.optString("id"))){
+                            if(field.equals("unmark"))continue;
+                            put(m,"note",text(edit.optString("note"),500));
+                        }
+                        out.put(m);
+                    }
+                    put(r,"marks",out);break;
+                }
+                default:throw new IllegalArgumentException("不支持的书库操作");
+            }
+        }
+        save(next);
+    }
+    synchronized void change(String id,String field,Object value)throws IOException{
+        change(Collections.singletonList(id),field,value);
+    }
+    static boolean samePlace(JSONObject a,JSONObject b){
+        boolean image=!a.optString("image").isEmpty()&&!b.optString("image").isEmpty();
+        return a.optString("vol").equals(b.optString("vol"))&&(image?a.optString("image").equals(b.optString("image")):a.optInt("page")==b.optInt("page"))
+                &&Math.abs(a.optDouble("y",0)-b.optDouble("y",0))<.0005;
+    }
+    synchronized boolean mark(JSONObject point)throws IOException{
+        Volume v=volume(point.optString("vol"));String book=v.edition.book.id;
+        require(v.stamp.equals(point.optString("stamp",v.stamp)),"卷册已更新，请返回书架刷新");
+        int page=point.optInt("page");
+        require(page>=1&&page<=point.optInt("total")&&(v.pdf||page<=v.pages.size()),"书签页码无效");
+        JSONObject next=copy(data),r=ensure(ensure(next,"books"),book);
+        JSONArray marks=array(r,"marks");
+        for(int i=0;i<marks.length();i++)if(samePlace(marks.optJSONObject(i),point)){
+            marks.remove(i);save(next);return false;
+        }
+        marks.put(obj("id",key(UUID.randomUUID().toString()),"edition",v.edition.id,"vol",v.id,
+                "page",page,"y",point.optDouble("y",0),"image",v.pdf?"":v.entry(page).id,
+                "time",System.currentTimeMillis(),"note",""));
+        put(r,"marks",marks);save(next);return true;
+    }
+    JSONObject observed(String id){return obj("rev",revision(id),"last",last(id));}
+    synchronized JSONObject commit(String session,String device,long step,long base,JSONObject point)throws IOException{
+        Volume v=volume(point.optString("vol"));
+        String id=v.edition.book.id;JSONObject current=last(id);
+        require(v.available()&&v.stamp.equals(point.optString("stamp",v.stamp)),"卷册已更新，请返回书架刷新");
+        require(!retired.contains(session)&&v.edition.id.equals(point.optString("edition"))&&
+                id.equals(point.optString("book"))&&step>0&&point.optInt("page")>=1&&
+                point.optInt("page")<=point.optInt("total"),"该阅读会话或位置已失效");
+        boolean own=session.equals(current.optString("writer"));
+        if(own&&step<=current.optLong("step")){
+            require(step==current.optLong("step")&&samePlace(current,point),"操作已过期");
+            return obj("saved",true,"rev",revision(id),"position",current);
+        }
+        if(base!=revision(id)&&!own)
+            return obj("conflict",true,"rev",revision(id),"last",current);
+        JSONObject next=copy(data);
+        long n=next.optLong("counter")+1;
+        put(next,"counter",n);
+        JSONObject r=ensure(ensure(next,"books"),id),position=obj(
+                "book",id,"edition",v.edition.id,"vol",v.id,"page",point.optInt("page"),
+                "image",v.pdf?"":v.entry(point.optInt("page")).id,
+                "y",clamp(point.optDouble("y",0),0,1),"total",point.optInt("total"),
+                "end",point.optBoolean("end"),"time",System.currentTimeMillis(),
+                "rev",n,"device",device,"writer",session,"step",step);
+        put(ensure(r,"positions"),v.id,position);put(r,"last",position);
+        put(ensure(r,"labels"),v.id,title(v.edition.book)+" · "+v.edition.name+" · "+v.caption());
+        put(r,"rev",n);put(r,"edition",v.edition.id);
+        save(next,v.id);
+        return obj("saved",true,"rev",n,"position",position);
+    }
+    synchronized long phoneStructure(){
+        if(foregroundVolume.isEmpty()){
+            long rev=0;
+            for(String id:index.books.keySet()){
+                JSONObject latest=last(id);
+                if(enabled(id)&&latest.optLong("rev")>rev&&index.volumes.containsKey(latest.optString("vol"))){
+                    rev=latest.optLong("rev");foregroundVolume=latest.optString("vol");
+                }
+            }
+        }
+        return structure;
+    }
+    synchronized JSONObject currentPoint(){return foregroundVolume.isEmpty()?obj():last(volume(foregroundVolume).edition.book.id);}
+    synchronized void retire(String session){
+        retired.add(session);if(retired.size()>256)retired.remove(retired.iterator().next());
+    }
+    /** Missing volumes are retained until explicit relinking. */
+    List<JSONObject> missing(){
+        List<JSONObject> list=new ArrayList<>();
+        JSONObject books=object(data,"books");
+        for(String id:keys(books)){
+            JSONObject r=object(books,id);if(r.optBoolean("removed"))continue;
+            JSONObject positions=object(r,"positions");
+            for(String volume:keys(positions)){
+                JSONObject point=copy(object(positions,volume));
+                Volume original=index.volumes.get(volume);
+                if(original!=null){
+                    if(original.pdf||original.ordinal(point.optString("image"),point.optInt("page"))>0)continue;
+                    put(point,"missingImage",true);
+                }
+                put(point,"label",object(r,"labels").optString(volume,"缺失卷册 "+volume.substring(0,Math.min(6,volume.length()))));
+                list.add(point);
+            }
+        }
+        return list;
+    }
+    /** Explicitly re-anchor one missing image. Never silently select a neighbour. */
+    synchronized void relocateImage(JSONObject from,int page)throws IOException{
+        Volume v=volume(from.optString("vol"));
+        String book=v.edition.book.id,oldImage=from.optString("image");
+        require(v.available()&&!v.pdf&&book.equals(from.optString("book"))&&page>0&&page<=v.pages.size()
+                &&v.ordinal(oldImage,0)<0,"原图已恢复或位置已变化，请重新扫描");
+        JSONObject next=copy(data),r=object(object(next,"books"),book);
+        JSONObject point=object(object(r,"positions"),v.id);
+        require(oldImage.equals(point.optString("image"))&&point.optLong("rev")==from.optLong("rev"),"进度已变化，未覆盖");
+        Entry entry=v.entry(page);
+        require(entry.width>0&&entry.height>0&&entry.problem.isEmpty(),"目标图像无法读取");
+        put(point,"page",page);put(point,"image",entry.id);put(point,"total",v.pages.size());put(point,"end",false);
+        JSONArray marks=array(r,"marks");
+        for(int i=0;i<marks.length();i++){
+            JSONObject m=marks.optJSONObject(i);
+            if(v.id.equals(m.optString("vol"))&&oldImage.equals(m.optString("image"))){
+                put(m,"page",page);put(m,"image",entry.id);
+            }
+        }
+        long seq=next.optLong("counter")+1;put(next,"counter",seq);put(r,"rev",seq);
+        if(v.id.equals(object(r,"last").optString("vol"))){
+            put(point,"writer","restore");put(point,"rev",seq);put(r,"last",point);
+        }
+        save(next);
+    }
+    synchronized void relink(JSONObject from,String target,int count)throws IOException{
+        Volume v=volume(target);
+        String oldId=from.optString("book"),vol=from.optString("vol"),id=v.edition.book.id;
+        require(!index.volumes.containsKey(vol)&&count>=from.optInt("page"),"原卷已恢复或目标页数不足");
+        JSONObject next=copy(data),books=ensure(next,"books"),old=object(books,oldId),now=ensure(books,id);
+        JSONObject point=object(object(old,"positions"),vol);
+        require(point.length()>0&&!object(now,"positions").has(target),"目标已有进度，未覆盖");
+        put(point,"book",id);put(point,"edition",v.edition.id);put(point,"vol",target);
+        put(point,"total",count);put(point,"image",v.pdf?"":v.entry(point.optInt("page")).id);
+        ensure(old,"positions").remove(vol);put(ensure(now,"positions"),target,point);
+        ensure(old,"labels").remove(vol);
+        put(ensure(now,"labels"),target,title(v.edition.book)+" · "+v.edition.name+" · "+v.caption());
+        if(object(old,"last").optString("vol").equals(vol)){
+            old.remove("last");
+            if(object(now,"last").optLong("rev")<point.optLong("rev")){
+                put(now,"last",point);put(now,"edition",v.edition.id);
+            }
+        }
+        JSONArray keep=new JSONArray(),move=new JSONArray(),marks=array(old,"marks");
+        for(int i=0;i<marks.length();i++){
+            JSONObject m=marks.optJSONObject(i);
+            if(m.optString("vol").equals(vol)&&m.optInt("page")<=count){
+                put(m,"vol",target);put(m,"edition",v.edition.id);
+                put(m,"image",v.pdf?"":v.entry(m.optInt("page")).id);move.put(m);
+            }else keep.put(m);
+        }
+        put(old,"marks",keep);
+        JSONArray dest=array(now,"marks");
+        for(int i=0;i<move.length();i++)dest.put(move.opt(i));
+        put(now,"marks",dest);
+        long seq=next.optLong("counter")+1;put(next,"counter",seq);put(now,"rev",seq);put(old,"rev",seq);
+        save(next);
+    }
+    // Backup format deliberately omits all grants, document URIs and filenames.
+    private static final List<String> PROGRESS=Arrays.asList("last","positions","marks","edition","rev");
+    private static final List<String> CONFIG=Arrays.asList("name","group","favorite","related","cover","ns","phone");
+    synchronized JSONObject backup(boolean config){
+        JSONObject books=obj(),all=object(data,"books");
+        for(String id:keys(all)){
+            JSONObject item=obj(),r=object(all,id);
+            if(!enabled(id))continue;
+            for(String key:config?CONFIG:PROGRESS)if(r.has(key))put(item,key,r.opt(key));
+            if(item.length()>0)put(books,id,item);
+        }
+        JSONObject out=obj("format","NS2-Reader/1","kind",config?"config":"progress","books",books);
+        if(config){put(out,"phone",object(data,"phone"));put(out,"ns",object(data,"ns"));}
+        return copy(out);
+    }
+    private static void subset(JSONObject j,List<String> allowed){
+        require(allowed.containsAll(keys(j)),"备份包含未知字段");
+    }
+    private void validatePoint(String book,JSONObject p,boolean mark){
+        require(p!=null,"缺少位置");
+        Volume v=volume(p.optString("vol"));
+        require(v.available()&&v.edition.book.id.equals(book)&&v.edition.id.equals(p.optString("edition")),"来源失效或卷册不匹配");
+        int page=p.optInt("page");double y=p.optDouble("y",-1);
+        require(p.opt("page") instanceof Number&&p.optDouble("page")==page&&p.opt("y") instanceof Number&&
+                page>=1&&page<=1000000&&y>=0&&y<=1&&p.opt("time") instanceof Number&&p.optLong("time")>0&&
+                (v.pdf?p.optString("image").isEmpty()&&y==0:p.optString("image").matches("[0-9a-f]{32}")
+                        &&v.ordinal(p.optString("image"),page)>0),"位置超出范围");
+        if(mark){
+            subset(p,Arrays.asList("id","edition","vol","page","y","image","time","note"));
+            require(p.optString("id").matches("[0-9a-f]{32}")&&p.opt("note") instanceof String,"无效的书签");
+            text(p.optString("note"),500);
+        }else{
+            subset(p,Arrays.asList("book","edition","vol","page","image","y","total","end","time","rev","writer","step","device"));
+            require(p.optString("book").equals(book)&&p.opt("total") instanceof Number&&p.optInt("total")>=page&&p.optInt("total")<=1000000
+                    &&p.optString("device").matches("ns|phone")&&p.optLong("rev")>0&&p.optLong("rev")<9000000000000000L
+                    &&p.opt("end") instanceof Boolean&&p.optString("writer").matches("restore|[0-9a-f]{32}"),"无效的阅读进度");
+        }
+    }
+    /** Run on the I/O worker between structural validation and user confirmation.
+     * A PDF count is read once per affected volume. No pages are rendered. */
+    void verifyFiles(JSONObject input)throws Exception{
+        JSONObject books=object(input,"books");
+        for(String id:keys(books)){
+            JSONObject row=object(books,id),positions=object(row,"positions");
+            Map<String,Integer> required=new HashMap<>();
+            for(String vol:keys(positions))required.put(vol,object(positions,vol).optInt("page"));
+            if(row.has("cover"))required.put(row.optString("cover"),1);
+            JSONArray marks=array(row,"marks");
+            for(int i=0;i<marks.length();i++){
+                JSONObject m=marks.optJSONObject(i);String vol=m.optString("vol");
+                required.put(vol,Math.max(required.getOrDefault(vol,1),m.optInt("page")));
+            }
+            for(Map.Entry<String,Integer> target:required.entrySet()){
+                Volume v=volume(target.getKey());
+                if(v.pdf)try(Document document=engine.open(v)){
+                    int pages=document.count();
+                    require(target.getValue()<=pages,"原 PDF 页数已变化，请核实版本");
+                    JSONObject saved=positions.optJSONObject(v.id);
+                    if(saved!=null)require(saved.optInt("total")==pages,"备份与当前 PDF 页数不一致");
+                }
+            }
+        }
+    }
+    synchronized int restore(JSONObject input,boolean config,boolean apply)throws IOException{
+        require("NS2-Reader/1".equals(input.optString("format"))&&
+                (config?"config":"progress").equals(input.optString("kind"))&&input.optJSONObject("books")!=null,"备份类型或格式不匹配");
+        subset(input,config?Arrays.asList("format","kind","books","ns","phone","app","mapping"):Arrays.asList("format","kind","books"));
+        JSONObject next=copy(data),all=ensure(next,"books"),books=object(input,"books");
+        if(config)for(String target:new String[]{"ns","phone"}){
+            require(input.optJSONObject(target)!=null,"缺少配置");
+            JSONObject settings=object(input,target);validate(settings,target.equals("phone"),false);put(next,target,settings);
+        }
+        long counter=next.optLong("counter");
+        List<String> ids=keys(books);
+        ids.sort(Comparator.comparingLong(id->object(object(books,id),"last").optLong("rev")));
+        for(String id:ids){
+            require(enabled(id)&&books.optJSONObject(id)!=null,"有书籍未关联，请先重新授权原目录");
+            Book b=index.books.get(id);
+            JSONObject in=object(books,id),out=ensure(all,id);
+            subset(in,config?CONFIG:PROGRESS);
+            if(config){
+                require(!in.has("related")||in.optJSONObject("related")!=null,"作品关系格式错误");
+                for(String field:Arrays.asList("name","group","cover"))require(!in.has(field)||in.opt(field) instanceof String,"配置文本无效");
+                text(in.optString("name"),160);text(in.optString("group"),60);
+                require(!in.has("favorite")||in.opt("favorite") instanceof Boolean,"收藏格式错误");
+                if(in.has("cover"))require(volume(in.optString("cover")).edition.book==b,"封面卷册错误");
+                for(String key:keys(object(in,"related")))require(key.matches("前传|续作|外传")
+                        &&enabled(object(in,"related").optString(key)),"作品关联无效");
+                for(String key:new String[]{"phone","ns"})if(in.has(key)){
+                    require(in.optJSONObject(key)!=null,"偏好格式无效");validate(object(in,key),key.equals("phone"),true);
+                }
+            }else{
+                require(!b.novel&&(!in.has("edition")||b.find(in.optString("edition"))!=null),"版本已失效");
+                require(!in.has("positions")||in.optJSONObject("positions")!=null,"卷进度类型无效");
+                JSONObject positions=object(in,"positions");
+                for(String vol:keys(positions)){
+                    JSONObject p=positions.optJSONObject(vol);validatePoint(id,p,false);
+                    require(vol.equals(p.optString("vol")),"卷标识不符");
+                    counter=Math.max(counter,p.optLong("rev"));
+                    require(counter<9000000000000000L,"修订号超限");
+                }
+                if(in.has("last")){
+                    JSONObject p=in.optJSONObject("last");validatePoint(id,p,false);
+                    require(samePlace(object(positions,p.optString("vol")),p),"续读位置与卷进度不符");
+                }
+                require(!in.has("marks")||in.optJSONArray("marks")!=null,"书签类型无效");
+                JSONArray marks=array(in,"marks");for(int i=0;i<marks.length();i++)validatePoint(id,marks.optJSONObject(i),true);
+            }
+            for(String key:config?CONFIG:PROGRESS)out.remove(key);
+            merge(out,copy(in));
+            if(!config){
+                put(out,"rev",++counter);
+                if(out.has("last")){
+                    JSONObject point=object(out,"last");
+                    put(point,"rev",counter);put(point,"writer","restore");
+                    put(ensure(out,"positions"),point.optString("vol"),point);
+                }
+            }
+        }
+        put(next,"counter",counter);
+        if(apply){
+            if(locked){
+                protect("shelf.json");
+                write("shelf.json",next);data=next;locked=false;foregroundVolume="";structure++;generation++;
+                warning=indexLocked?"请重新关联来源":"";
+            }else save(next);
+            if(config){preferenceVersion++;resumeEpoch++;}
+        }
+        return ids.size();
+    }
+}

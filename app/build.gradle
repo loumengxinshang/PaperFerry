@@ -1,0 +1,57 @@
+apply plugin: 'com.android.application'
+
+android {
+    namespace 'lab.ns2'
+    compileSdk 35
+    defaultConfig {
+        applicationId 'lab.ns2.browser'
+        minSdk 26
+        targetSdk 35
+        versionCode 13
+        versionName '1.5.0'
+    }
+    // Omit the randomized Gradle dependency metadata from reproducible APKs.
+    dependenciesInfo {
+        includeInApk false
+        includeInBundle false
+    }
+    buildTypes {
+        release {
+            debuggable false
+            // Distributions built from a checkout or a source ZIP must match.
+            vcsInfo { include = false }
+            // Only the maintainer's offline verification selects the existing local identity.
+            if (project.hasProperty('useLocalIdentity')) signingConfig signingConfigs.debug
+        }
+    }
+    androidResources { noCompress += ['jpg','png','webp','gif','avif','mp4','webm','mp3','m4a','wav'] }
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_1_8
+        targetCompatibility JavaVersion.VERSION_1_8
+    }
+}
+android.testOptions.unitTests.includeAndroidResources = true
+dependencies {
+    testImplementation 'junit:junit:4.13.2'
+    testImplementation 'org.robolectric:robolectric:4.14.1'
+}
+tasks.withType(Test).configureEach {
+    systemProperty 'robolectric.dependency.repo.url', 'https://repo.maven.apache.org/maven2'
+    ['https.proxyHost','https.proxyPort','http.proxyHost','http.proxyPort'].each { key ->
+        if(System.getProperty(key)) systemProperty key, System.getProperty(key)
+    }
+}
+
+// Avoid the Windows Gradle worker argument-file encoding issue in non-ASCII paths.
+tasks.register('smokeJvm', JavaExec) {
+    def unit = tasks.named('testDebugUnitTest', Test)
+    dependsOn { unit.get().classpath }
+    classpath = files(provider { unit.get().classpath })
+    mainClass = 'org.junit.runner.JUnitCore'
+    args 'lab.ns2.PublicReaderTest'
+    jvmArgs '-Djava.awt.headless=true', '-Dstdout.encoding=UTF-8', '--add-opens=java.base/java.io=ALL-UNNAMED'
+    maxHeapSize = '1536m'
+    workingDir = projectDir
+    systemProperty 'robolectric.dependency.repo.url', 'https://repo.maven.apache.org/maven2'
+    if (project.hasProperty('labTestHome')) systemProperty 'user.home', project.property('labTestHome')
+}

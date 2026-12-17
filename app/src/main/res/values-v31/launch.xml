@@ -1,0 +1,6 @@
+<resources>
+    <style name="FerryLaunch" parent="@style/Lab">
+        <item name="android:windowSplashScreenBackground">@color/ferry_ink</item>
+        <item name="android:windowSplashScreenAnimatedIcon">@drawable/pf_boat</item>
+    </style>
+</resources>

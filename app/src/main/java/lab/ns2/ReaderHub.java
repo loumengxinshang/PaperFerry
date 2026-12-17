@@ -1,0 +1,340 @@
+package lab.ns2;
+
+import java.io.*;
+import java.util.*;
+import java.util.concurrent.*;
+import org.json.*;
+import static lab.ns2.Catalog.*;
+import static lab.ns2.Records.obj;
+import static lab.ns2.Reading.*;
+
+/** Phone-originated remote control. There is no HTTP send-command endpoint. */
+final class ReaderHub implements Closeable {
+    static final long LIVE=6500, GRACE=90000;
+    static final String[] ACTIONS={"prev","next","backVol","nextVol","jump","smaller","larger","up","down",
+            "left","right","fit","dual","toc","mark","home","push"};
+    final Library library;
+    final LinkedHashMap<String,Client> clients=new LinkedHashMap<>();
+    volatile boolean closed;
+    volatile long lastActivity;
+    volatile String lastReading="";
+    volatile long lastReadTime;
+    volatile String selected="";
+    private String selectedIp="";
+    volatile java.util.function.LongSupplier clock=()->System.nanoTime()/1000000;
+    long serial;
+    // Short-lived, phone-only portal receipts. Session expiry does not expire an
+    // acknowledged position. An address alone never authenticates a landing.
+    private final Map<String,String> arrivals=new LinkedHashMap<>(),landings=new LinkedHashMap<>();
+    private final Map<String,JSONObject> receipts=new LinkedHashMap<>();
+    private static <V> void bounded(Map<String,V> m,String key,V value){
+        m.put(key,value);if(m.size()>48)m.remove(m.keySet().iterator().next());
+    }
+    synchronized void arrival(String id,String ip){bounded(arrivals,id,ip);}
+    synchronized void landing(String entry,String run,String ip,String agent){
+        if(entry==null||agent.isEmpty()||!ip.equals(arrivals.remove(entry)))return;
+        bounded(landings,ip+"|"+run.substring(run.lastIndexOf('-')+1),Catalog.key(agent));
+    }
+    private synchronized void confirmed(Client c,JSONObject result){
+        if(c.identity.isEmpty()||!result.optBoolean("saved"))return;
+        JSONObject pos=result.optJSONObject("position");
+        if(library.prefs("ns","").optInt("resume")!=0){receipts.clear();return;}
+        if(pos!=null&&c.reader.id.equals(pos.optString("writer")))
+            bounded(receipts,c.identity,obj("rev",pos.optLong("rev"),"vol",pos.optString("vol"),
+                    "writer",c.reader.id,"stamp",result.optJSONObject("frame").optString("stamp"),"at",now(),"epoch",library.resumeEpoch));
+    }
+    private synchronized void restoreIdentity(Client c,String previous){
+        for(Map.Entry<String,JSONObject> receipt:receipts.entrySet()){
+            if(!previous.isEmpty()&&previous.equals(receipt.getValue().optString("writer"))&&
+                    c.reader.frame.optString("vol").equals(receipt.getValue().optString("vol"))){
+                c.identity=receipt.getKey();return;
+            }
+        }
+    }
+    private synchronized void forget(Client c){receipts.remove(c.identity);}
+
+    ReaderHub(Library library){this.library=library;}
+    long now(){return clock.getAsLong();}
+    static final class Client {
+        final ReaderSession reader;
+        final String ip;
+        String identity="";
+        volatile long touched;
+        volatile long lastPoll;
+        final long doc;
+        volatile boolean visible=true,busy,dialog;
+        volatile String scene="home",panel="";
+        volatile int zoom=100,pan;
+        Command command;
+        Client(Library library,String ip,long time,long doc){
+            this.ip=ip;touched=time;this.doc=doc;reader=new ReaderSession(library,"ns");
+        }
+        boolean ready(long t){return lastPoll>0&&visible&&!reader.closed&&t-touched<LIVE;}
+        void status(JSONObject data){
+            busy=data.optBoolean("busy");dialog=data.optBoolean("dialog");
+            String view=data.optString("scene");
+            if(view.matches("home|detail|read|menu"))scene=view;
+            String name=data.optString("panel");
+            panel=name.matches("directory|marks|settings|tools|crop")?name:"";
+            zoom=limit(data.optInt("zoom",100),100,400);pan=limit(data.optInt("pan"),0,15);
+        }
+        boolean possible(String action){
+            if(!reader.frame.has("vol")||busy||dialog)return false;
+            if(scene.equals("menu"))return action.equals("home")||panel.equals("directory")&&action.equals("toc");
+            if(!scene.equals("read"))return false;
+            switch(action){
+                case "up":return (pan&1)!=0;
+                case "down":return (pan&2)!=0;
+                case "left":return (pan&4)!=0;
+                case "right":return (pan&8)!=0;
+                case "smaller":return zoom>100;
+                case "larger":return zoom<400;
+                case "jump":return reader.frame.optInt("total")>1;
+                default:return true;
+            }
+        }
+    }
+    static final class Command {
+        final String id,action;
+        final JSONObject payload;
+        final long deadline;
+        volatile String state="sent";
+        volatile String reason="";
+        boolean delivered;
+        Command(long n,String action,JSONObject data,long now){
+            id="cmd"+n;this.action=action;
+            deadline=now+(action.equals("push")?30000:10000);
+            payload=put(put(data,"action",action),"id",id);
+        }
+        boolean pending(){return state.equals("sent")||state.equals("confirm")||state.equals("running");}
+        void finish(String result,String why){reason=why;state=result;}
+        String label(){
+            switch(state){
+                case "sent":return "已发送，等待阅读页接收";
+                case "confirm":return "等待 NS2 确认";
+                case "running":return "执行中";
+                case "shown":return "目标阅读页已回报显示";
+                case "done":return "已执行";
+                case "declined":return "NS2 已拒绝";
+                case "timeout":return "已超时，未确认";
+                case "lost":return "目标已断开，请重新选择";
+                default:return "操作失败"+(reason.isEmpty()?"":" · "+reason);
+            }
+        }
+    }
+    synchronized void expire(){
+        long t=now();
+        Iterator<Client> it=clients.values().iterator();
+        while(it.hasNext()){
+            Client c=it.next();Command cmd=c.command;
+            if(cmd!=null&&cmd.pending()){
+                if(!c.ready(t))cmd.finish("lost","");
+                else if(t>=cmd.deadline)cmd.finish("timeout","");
+            }
+            if(t-c.touched>GRACE){c.reader.close();it.remove();}
+        }
+    }
+    synchronized void retire(Client c){
+        if(c.command!=null&&c.command.pending())c.command.finish("lost","");
+        c.reader.close();clients.remove(c.reader.id);
+    }
+    public synchronized void close(){
+        closed=true;
+        for(Client c:new ArrayList<>(clients.values()))retire(c);
+    }
+    synchronized List<Client> targets(){
+        expire();List<Client> out=new ArrayList<>();
+        for(Client c:clients.values())if(c.ready(now()))out.add(c);
+        return out;
+    }
+    /** Only confirmed frames can name a book. Speed and HTTP traffic are not liveness signals. */
+    static final class Presence {
+        final String state,title,volume;
+        Presence(String state,String title,String volume){this.state=state;this.title=title;this.volume=volume;}
+        Presence(String state){this(state,"","");}
+    }
+    synchronized void select(String target){
+        Client client=clients.get(target);
+        if(client!=null){selectedIp=client.ip;selected=target;}
+    }
+    synchronized Presence presence(){
+        if(closed)return new Presence("已停止");
+        long t=now();int count=0;
+        Client only=null,chosen=null;
+        for(Client c:clients.values()){
+            if(!c.ready(t))continue;
+            count++;only=c;
+            if(c.reader.id.equals(selected))chosen=c;
+        }
+        if(count==0)return new Presence(lastActivity==0?"等待连接":"连接中断");
+        if(chosen==null){
+            if(!selected.isEmpty())return new Presence("目标已断开");
+            if(count!=1)return new Presence("待选择目标");
+            chosen=only;
+        }
+        JSONObject frame=chosen.reader.frame;
+        Volume v=library.index.volumes.get(frame.optString("vol"));
+        if(v==null||!library.enabled(v.edition.book.id)||!v.stamp.equals(frame.optString("stamp"))
+                ||!("read".equals(chosen.scene)||"menu".equals(chosen.scene)))return new Presence("已连接");
+        String label=v.caption();
+        if(v.number>=0&&label.contains(" · "))label=label.substring(label.lastIndexOf(" · ")+3);
+        return new Presence("已连接",library.title(v.edition.book),label);
+    }
+    synchronized Command send(String target,String action,String vol,int page,double y){
+        expire();Client c=clients.get(target);
+        require(!closed&&c!=null&&c.ready(now()),"当前没有可接收指令的阅读页");
+        require(Arrays.asList(ACTIONS).contains(action),"未知的操作");
+        require(c.command==null||!c.command.pending(),"上一条指令尚未结束");
+        require(!c.busy&&!c.dialog,"阅读页正在加载或等待选择");
+        JSONObject f=c.reader.frame;
+        boolean push=action.equals("push");
+        if(push){
+            Volume v=library.volume(vol);
+            require(v.available()&&page>=1&&page<=1000000&&y>=0&&y<=1,"推送位置无效");
+        }else{
+            require(c.possible(action),"暂不可操作，请核对目标页、弹层和可移动范围");
+            vol=f.optString("vol");
+            if(action.equals("jump"))require(page>0&&page<=f.optInt("total"),"页码超出范围");
+            if(action.equals("dual"))require(!f.optBoolean("strip")&&!library.volume(vol).joined,"原始跨页或条漫不能拼页");
+        }
+        JSONObject payload=obj("vol",vol,"page",page,"y",y,"screen",f.optLong("screen"),"scene",c.scene);
+        if(targets().size()>1)select(target);
+        c.command=new Command(++serial,action,payload,now());
+        return c.command;
+    }
+    String label(Client c){
+        JSONObject frame=c.reader.frame;
+        Volume v=library.index.volumes.get(frame.optString("vol"));
+        String name=v==null?"书架":library.title(v.edition.book)+" · "+v.edition.name+" · "+v.caption()
+                +" · "+frame.optInt("page")+" / "+frame.optInt("total");
+        return name;
+    }
+    private synchronized JSONObject join(String ip,JSONObject input){
+        expire();require(!closed,"本次服务已停止");
+        long run=input.optLong("run");
+        require(run>0,"请从正式首页进入");
+        for(Client old:clients.values())if(old.ip.equals(ip)&&old.doc==run){
+            return obj("id",old.reader.id);
+        }
+        require(clients.size()<12,"会话较多，请稍后重新连接");
+        Client c=new Client(library,ip,now(),run);clients.put(c.reader.id,c);
+        lastActivity=System.currentTimeMillis();
+        JSONObject out=obj("id",c.reader.id);
+        String agent=landings.remove(ip+"|"+run),shape=input.optString("shape");
+        if(agent!=null&&shape.length()<=128&&shape.matches("[^|]+[|][1-9][0-9]{1,4}[|][1-9][0-9]{1,4}[|][0-9.]+[|][^|]+")){
+            c.identity=Catalog.key(ip+"|"+agent+"|"+shape);
+            JSONObject old=receipts.remove(c.identity);
+            boolean other=false;
+            for(Client existing:clients.values())if(existing!=c&&existing.ready(now()))other=true;
+            if(!other&&old!=null&&old.optLong("epoch")==library.resumeEpoch&&now()-old.optLong("at")<30*60*1000L&&library.prefs("ns","").optInt("resume")==0)
+                put(out,"resume",old);
+        }
+        return out;
+    }
+    private synchronized void reselect(Client c,String previous){
+        // Restore an explicit selection only for the verified surviving document.
+        if(!previous.isEmpty()&&selected.equals(previous)&&!clients.containsKey(previous)
+                &&selectedIp.equals(c.ip)&&clients.get(c.reader.id)==c)select(c.reader.id);
+    }
+    private synchronized Client get(String ip,String id){
+        expire();Client c=clients.get(id);
+        if(c==null||closed||!ip.equals(c.ip))throw new Expired();
+        lastActivity=System.currentTimeMillis();
+        return c;
+    }
+    static final class Expired extends IllegalArgumentException {
+        Expired(){super("阅读会话已过期，正在重新连接");}
+    }
+    private synchronized JSONObject poll(Client c,JSONObject data,JSONObject other){
+        long seq=data.optLong("poll");
+        if(seq<=c.lastPoll)return obj("stale",true);
+        c.lastPoll=seq;c.visible=data.optBoolean("visible",true);
+        c.touched=now();c.status(data);
+        String scene=c.scene;
+        JSONObject out=obj("generation",library.generation,"preferenceVersion",library.preferenceVersion);
+        if(other!=null)put(out,"conflict",other);
+        Command cmd=c.command;
+        if(cmd!=null&&cmd.pending()){
+            if(!c.visible||data.optBoolean("resync"))cmd.finish("lost","");
+            else if(!cmd.delivered){
+                if(cmd.payload.optLong("screen")!=c.reader.frame.optLong("screen")
+                        ||!cmd.payload.optString("scene").equals(scene)||c.dialog){
+                    cmd.finish("failed","目标页面已变化");
+                }else if(!c.busy){
+                    cmd.delivered=true;
+                    put(out,"command",put(copy(cmd.payload),"ttl",cmd.deadline-now()));
+                }
+            }else put(out,"active",cmd.id);
+        }
+        return out;
+    }
+    private synchronized JSONObject ack(Client c,JSONObject input){
+        Command cmd=c.command;
+        if(cmd==null||!cmd.pending()||!cmd.delivered||!cmd.id.equals(input.optString("cmd")))
+            return obj("stale",true);
+        String result=input.optString("result");
+        require(result.matches("confirm|running|shown|done|declined|failed|timeout"),"无效的回执");
+        if(result.equals("shown")||result.equals("done")){
+            JSONObject f=c.reader.frame;
+            if(cmd.action.equals("push")){
+                require(result.equals("shown")&&cmd.payload.optString("vol").equals(f.optString("vol"))
+                        &&(f.optBoolean("strip")||cmd.payload.optInt("page")==f.optInt("page")),"尚未确认目标画面");
+            }
+            if(result.equals("shown"))require(f.has("vol")&&f.optLong("seq")==input.optLong("seq"),"显示回执已过期");
+        }
+        if(result.equals("confirm")&&!cmd.state.equals("sent"))return obj("stale",true);
+        String reason=input.optString("reason");
+        if(!reason.matches("目标变化|加载失败|不可执行|进度冲突|已到边界|连接中断"))reason="";
+        if(!result.equals("confirm")&&!result.equals("running")){
+            c.status(input);
+        }
+        cmd.finish(result,reason);
+        return obj("ok",true);
+    }
+    JSONObject request(String ip,JSONObject input)throws Exception{
+        String op=input.optString("op");
+        if(op.equals("join"))return join(ip,input);
+        Client c=get(ip,input.optString("id"));
+        ReaderSession reader=c.reader;
+        switch(op){
+            case "poll":return poll(c,input,reader.conflict());
+            case "ack":return ack(c,input);
+            case "leave":retire(c);return obj("ok",true);
+            case "home":
+                reader.home(input.optLong("seq"));forget(c);c.scene="home";return obj("ok",true);
+            case "plan":return reader.plan(input);
+            case "applyView":return reader.applyView(input);
+            case "dimensions":return reader.dimensions(input);
+            case "recover":{
+                JSONObject result=reader.recover(input);
+                restoreIdentity(c,input.optString("previous"));reselect(c,input.optString("previous"));
+                c.scene="read";c.busy=false;
+                lastReading=label(c);lastReadTime=System.currentTimeMillis();
+                return result;
+            }
+            case "display":{
+                JSONObject result=reader.display(input);confirmed(c,result);
+                c.scene="read";c.busy=false;c.dialog=false;lastReading=label(c);lastReadTime=System.currentTimeMillis();
+                return result;
+            }
+            case "view":return put(put(library.view(false),"settings",array(schema(false),"settings")),"preferenceVersion",library.preferenceVersion);
+            case "mark":return obj("added",reader.mark());
+            case "favorite":case "edition":{
+                String book=input.optString("book");
+                require(library.enabled(book)&&!library.index.books.get(book).novel,"找不到书籍");
+                library.change(book,op,input.opt("value"));return obj("ok",true);
+            }
+            case "prefs":{
+                String book=input.optString("book");
+                require(input.optJSONObject("fields")!=null,"缺少设置");
+                synchronized(library){
+                    require(input.optLong("version",library.preferenceVersion)==library.preferenceVersion,"手机已更新设置，请核对后重试");
+                    if(input.has("inherit"))library.inherit("ns",book,input.optString("inherit"));
+                    else library.settings("ns",book,input.optJSONObject("fields"),input.optBoolean("reset"));
+                    return put(library.prefs("ns",book),"version",library.preferenceVersion);
+                }
+            }
+            default:throw new IllegalArgumentException("不支持的阅读操作");
+        }
+    }
+}

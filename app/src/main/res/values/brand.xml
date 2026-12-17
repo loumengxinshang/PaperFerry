@@ -1,0 +1,7 @@
+<resources>
+    <string name="app_name">PaperFerry</string>
+    <color name="ferry_ink">#344A50</color>
+    <style name="FerryLaunch" parent="@style/Lab">
+        <item name="android:windowBackground">@drawable/pf_start</item>
+    </style>
+</resources>

@@ -1,0 +1,19 @@
+<resources>
+    <string translatable="false" name="volume_progress">%1$s  ·  %2$s  ·  %3$d%%</string>
+    <string translatable="false" name="page_indicator">%1$s / %2$d</string>
+    <string name="jump_page">Go to page %1$d</string>
+    <string name="uptime">Uptime %1$s</string>
+    <string name="guard">Screen-off service %1$s</string>
+    <string name="traffic">Sent %1$s · Last render %2$s</string>
+    <string translatable="false" name="crop_side">%1$s %2$d%%</string>
+    <string name="network_details">Hotspot · %1$s\nWeb %2$d · Proxy %3$d · %4$s%5$s%6$s%7$s</string>
+    <string name="sessions">Last activity %5$s\nActive readers %1$d%2$s%3$s%4$s</string>
+    <string name="storage_usage">App data %1$s · Library and settings</string>
+    <style name="Lab" parent="android:style/Theme.Material.NoActionBar">
+        <item name="android:windowBackground">#101217</item>
+        <item name="android:statusBarColor">#101217</item>
+        <item name="android:navigationBarColor">#101217</item>
+        <item name="android:colorAccent">#66E2C2</item>
+        <item name="android:fontFamily">sans</item>
+    </style>
+</resources>

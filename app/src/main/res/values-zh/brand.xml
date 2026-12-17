@@ -1,0 +1,10 @@
+<resources>
+    <string name="app_name">纸渡</string>
+    <string name="jump_page">跳到第 %1$d 页</string>
+    <string name="uptime">运行 %1$s</string>
+    <string name="guard">息屏运行保障　%1$s</string>
+    <string name="traffic">本次已发送 %1$s　·　最近渲染 %2$s</string>
+    <string name="network_details">热点 · %1$s\n网页 %2$d　代理 %3$d　%4$s%5$s%6$s%7$s</string>
+    <string name="sessions">最近活动 %5$s\n可接收指令的阅读页 %1$d 个%2$s%3$s%4$s</string>
+    <string name="storage_usage">应用数据占用 %1$s · 书库与本机设置</string>
+</resources>

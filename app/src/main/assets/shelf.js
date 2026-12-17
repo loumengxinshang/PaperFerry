@@ -1,0 +1,626 @@
+/* Console shell. ES5 + XHR, one server-owned session per document. */
+(function (window, document) {
+'use strict';
+var body=document.body,sid=body.getAttribute('data-session'),run=body.getAttribute('data-run'),serial=0;
+var S=window.Shelf={sid:sid,run:run,books:[],volumes:{},view:{},prefs:{},id:'',scene:'home',
+    zone:'books',tab:1,index:0,grid:null,detail:null,seq:0,alive:true,online:false,modal:null,
+    panel:'',list:[],focus:0,busy:false,reading:false,working:false,forceView:false,keys:null,
+    epoch:0,rebinding:false};
+function $(id){return document.getElementById(id);}
+function now(){return new Date().getTime();}
+function clamp(value,a,b){return Math.max(a,Math.min(b,value));}
+function extend(dst,src){for(var k in src)if(Object.prototype.hasOwnProperty.call(src,k))dst[k]=src[k];return dst;}
+function el(name,parent,cls,text){
+    var node=document.createElement(name);
+    if(cls)node.className=cls;if(text!==undefined)node.textContent=text;
+    if(parent)parent.appendChild(node);return node;
+}
+function button(parent,label,fn,cls){
+    var b=el('button',parent,cls,label);
+    b.onclick=function(e){if(e)e.stopPropagation();if(!b.disabled)fn(b);};return b;
+}
+function find(list,id){for(var i=0;list&&i<list.length;i++)if(list[i].id===id)return list[i];return null;}
+function listen(node,name,fn){node.addEventListener(name,fn,false);}
+function frame(fn){return (window.requestAnimationFrame||function(f){setTimeout(f,17);})(fn);}
+// Coordinates in the reading UI are logical CSS pixels. A hardware key always
+// keeps its original action. Only physical touch/pointer positions are inverted.
+function measure(p){
+    var vv=window.visualViewport,safe=getComputedStyle($('safe'));
+    var x=parseFloat(safe.paddingLeft)||0,y=parseFloat(safe.paddingTop)||0;
+    var w=Math.min(innerWidth,vv&&vv.width||innerWidth),h=Math.min(innerHeight,vv&&vv.height||innerHeight);
+    var bottom=Math.max(parseFloat(safe.paddingBottom)||0,[0,24,40,56,72,96][p&&p.inset||0]||0);
+    w=Math.max(1,Math.floor(w-x-(parseFloat(safe.paddingRight)||0)));
+    h=Math.max(1,Math.floor(h-y-bottom));
+    var a=p&&p.rotation||0;
+    return {w:a?h:w,h:a?w:h,width:w,height:h,angle:a,x:x+(vv?vv.offsetLeft||0:0),y:y+(vv?vv.offsetTop||0:0)};
+}
+function arrange(p){
+    var area=S.area=measure(p),space=$('readerSpace'),a=area.angle;
+    S.w=area.w;S.h=area.h;
+    space.style.width=S.w+'px';space.style.height=S.h+'px';
+    space.style.left=area.x+'px';space.style.top=area.y+'px';
+    space.style.transform=a===1?'translateX('+area.width+'px) rotate(90deg)':
+        a===2?'translateY('+area.height+'px) rotate(-90deg)':'none';
+    space.classList.toggle('tall',S.h>S.w);
+    space.style.setProperty('--unit',Math.max(3.2,Math.min(S.w,S.h)/100)+'px');
+    space.style.setProperty('--rw',S.w/100+'px');space.style.setProperty('--rh',S.h/100+'px');
+    var shelf=measure({inset:S.prefs.inset});
+    $('shell').style.bottom=Math.max(0,innerHeight-shelf.y-shelf.height)+'px';
+    $('shell').style.top=shelf.y+'px';
+    $('shell').style.left=shelf.x+'px';$('shell').style.right=Math.max(0,innerWidth-shelf.x-shelf.width)+'px';
+}
+function point(p){
+    var area=S.area,x=p.clientX-area.x,y=p.clientY-area.y;
+    return area.angle===1?{x:y,y:area.width-x}:area.angle===2?{x:area.height-y,y:x}:{x:x,y:y};
+}
+function logicalRect(node){
+    var r=node.getBoundingClientRect();
+    if(!$('readerSpace').contains(node))return r;
+    var a=point({clientX:r.left,clientY:r.top}),b=point({clientX:r.right,clientY:r.bottom});
+    return {left:Math.min(a.x,b.x),right:Math.max(a.x,b.x),top:Math.min(a.y,b.y),bottom:Math.max(a.y,b.y),
+        width:Math.abs(b.x-a.x),height:Math.abs(b.y-a.y)};
+}
+arrange();
+function unique(path){return path+(path.indexOf('?')<0?'?':'&')+'request='+run+'-'+now()+'-'+(++serial);}
+function req(path,data,cb,limit){
+    var xhr=new XMLHttpRequest(),done=false;
+    function end(code,error){
+        if(done)return;done=true;clearTimeout(timer);
+        var value='';
+        try{value=xhr.responseText||'';}catch(ignore){}
+        cb({status:code,error:error||'',value:value});
+    }
+    function cancel(){if(!done){done=true;clearTimeout(timer);xhr.abort();}}
+    var timer=setTimeout(function(){end(0,'连接超时');xhr.abort();},limit||10500);
+    try{
+        xhr.open(data===null?'GET':'POST',unique(path),true);
+        xhr.setRequestHeader('X-Lab',sid);
+        xhr.setRequestHeader('Cache-Control','no-cache, no-store');
+        if(data!==null)xhr.setRequestHeader('Content-Type','application/json');
+        xhr.onload=function(){end(xhr.status);};xhr.onerror=function(){end(0,'手机连接中断');};
+        xhr.send(data===null?null:JSON.stringify(data));
+    }catch(e){end(0,'无法连接手机');}
+    return cancel;
+}
+function call(op,data,ok,fail,limit){
+    var epoch=S.epoch;
+    var msg=extend({id:S.id,op:op},data||{}),trace=msg.trace?'&op='+msg.trace:'';
+    return req('/api/shelf?do='+op+trace,msg,function(r){
+        if(!S.alive||epoch!==S.epoch)return;
+        var value;try{value=JSON.parse(r.value);}catch(ignore){}
+        if(r.status===200&&value){if(ok)ok(value);}
+        else{
+            var reason=value&&value.error||r.error||(r.status===409?'服务已更改，请重新连接':'请求未完成');
+            var expired=r.status===409&&(!value||value.expired);
+            if(fail)fail(reason,r.status,expired);else if(!expired)toast(reason);
+            if(expired&&S.invalid&&!S.rebinding&&S.id&&epoch===S.epoch)S.invalid();
+        }
+    },limit);
+}
+function leaf(v,p,edge,op,from,to,left,right){
+    return unique('/leaf?sid='+sid+'&v='+v+'&p='+p+'&edge='+clamp(Math.ceil(edge),96,4096)
+        +(S.volumes[v]?'&stamp='+S.volumes[v].vol.stamp:'')
+        +(op?'&op='+op:'')+(from!==undefined?'&from='+Math.round(from*1000000)+'&to='+Math.round(to*1000000):'')
+        +(left!==undefined?'&left='+Math.round(left*1000000)+'&right='+Math.round(right*1000000):''));
+}
+function release(img){
+    if(!img)return;img.onload=img.onerror=null;img._piece=null;
+    // A decoded image used only by drawImage() has never had a DOM owner.
+    // Chrome can retain its empty wrapper after removing src off-document.
+    // Attach hidden for synchronous teardown only, without another paint.
+    if(!img.parentNode&&img.getAttribute('src')){
+        img.style.display='none';body.appendChild(img);
+    }
+    img.cancel=null;img.removeAttribute('src');if(img.parentNode)img.parentNode.removeChild(img);
+}
+function clear(node){
+    if(!node)return;
+    var list=node.querySelectorAll('.cover');
+    for(var i=0;i<list.length;i++)unload(list[i]);
+    while(node.firstChild)node.removeChild(node.firstChild);
+}
+function selected(node){return node&&node.classList.contains('focus');}
+function choose(node,scope){
+    var old=(scope||document).querySelectorAll('.focus');
+    for(var i=0;i<old.length;i++){old[i].classList.remove('focus');old[i].removeAttribute('aria-current');}
+    if(node){node.classList.add('focus');node.setAttribute('aria-current','true');}
+}
+function reveal(node,container,vertical){
+    if(!node||!container)return;
+    var r=logicalRect(node),c=logicalRect(container),delta;
+    if(vertical){
+        var top=r.top-(node.classList.contains('book')?innerHeight*.074:12);
+        delta=top<c.top?top-c.top-5:r.bottom+12>c.bottom?r.bottom+12-c.bottom:0;
+    }else{
+        var margin=($('readerSpace').contains(node)?S.w:innerWidth)*.014;
+        delta=r.left-margin<c.left?r.left-margin-c.left:r.right+margin>c.right?r.right+margin-c.right:0;
+    }
+    if(delta){
+        var pos=(vertical?container.scrollTop:container.scrollLeft)+delta;
+        if(!S.prefs.motion&&container.scrollTo){
+            try{container.scrollTo(vertical?{top:pos,behavior:'smooth'}:{left:pos,behavior:'smooth'});return;}catch(ignore){}
+        }
+        if(vertical)container.scrollTop=pos;else container.scrollLeft=pos;
+    }
+}
+var toastTimer;
+function toast(text,ms,title,work){
+    var t=$('toast');clearTimeout(toastTimer);clear(t);t.hidden=false;t.textContent=text;
+    if(work)button(t,title,work);
+    if(ms!==0)toastTimer=setTimeout(function(){t.hidden=true;},ms||1650);
+}
+function reconnect(){
+    if(S.alive&&S.resumeLink&&(S.id||S.rebinding)){S.resumeLink();return;}
+    location.replace(unique('/shelf'));
+}
+function replaceSession(info){
+    if(!info||info.version!==body.getAttribute('data-build')||!info.session||
+       !info.id||info.id.indexOf(info.session+'-')!==0)return false;
+    sid=S.sid=info.session;run=S.run=info.id;S.id='';S.epoch++;
+    body.setAttribute('data-session',sid);body.setAttribute('data-run',run);
+    return true;
+}
+function popup(title,text,buttons,onCancel,timeout){
+    if(S.modal)closePopup();
+    if(S.interrupt)S.interrupt('dialog');
+    var p=$('prompt'),choices=p.querySelector('.choices');clear(choices);p.hidden=false;
+    p.querySelector('h2').textContent=title;p.querySelector('p').textContent=text;
+    var state=S.modal={index:0,buttons:[],cancel:onCancel||function(){}};if(S.preferences)S.preferences.display();
+    buttons.forEach(function(pair){
+        state.buttons.push(button(choices,pair[0],function(){closePopup();pair[1]();}));
+    });
+    choose(state.buttons[0],choices);
+    if(timeout)state.timer=setTimeout(function(){if(S.modal===state){closePopup();state.cancel(true);}},timeout);
+}
+function closePopup(){
+    if(!S.modal)return;clearTimeout(S.modal.timer);S.modal=null;$('prompt').hidden=true;if(S.preferences)S.preferences.display();
+    clear($('prompt').querySelector('.choices'));
+}
+function modalAction(action){
+    var m=S.modal;if(!m)return false;
+    if(action==='ok'||action==='next')m.buttons[m.index].click();
+    else if(action==='back'||action==='prev'){closePopup();m.cancel(false);}
+    else{
+        m.index=clamp(m.index+(/left|up/.test(action)?-1:1),0,m.buttons.length-1);
+        choose(m.buttons[m.index],$('prompt'));
+    }
+    return true;
+}
+function clock(){
+    var d=new Date();
+    $('clock').textContent=('0'+d.getHours()).slice(-2)+':'+('0'+d.getMinutes()).slice(-2);
+}
+var paintTimer,color='';
+function palette(img){
+    if(!img||!img.naturalWidth||S.prefs.color===1)return;
+    try{
+        var canvas=document.createElement('canvas');canvas.width=canvas.height=6;
+        var ctx=canvas.getContext('2d');ctx.drawImage(img,0,0,6,6);
+        var pixels=ctx.getImageData(0,0,6,6).data,r=0,g=0,b=0;
+        for(var i=0;i<pixels.length;i+=4){r+=pixels[i];g+=pixels[i+1];b+=pixels[i+2];}
+        canvas.width=canvas.height=0;
+        var v=[r,g,b].map(function(k){return Math.round(k/36*.76+26);}).join(',');
+        if(v===color)return;color=v;
+        var next=$('ambientNext'),base=$('ambient');
+        clearTimeout(paintTimer);
+        next.style.background='radial-gradient(ellipse at 28% 35%,rgba('+color+',.39),transparent 76%)';
+        next.style.opacity='1';
+        paintTimer=setTimeout(function(){base.style.background=next.style.background;next.style.opacity='0';},360);
+    }catch(ignore){}
+}
+var drawing=0,scheduled=false;
+function cover(parent,vol,title,page){
+    var c=el('div',parent,'cover'),a=el('div',c,'art');
+    el('span',a,'',title||'');c._vol=vol;c._page=page||1;
+    a.style.background='hsl('+(parseInt((vol||'1234').slice(0,4),16)%360)+',21%,32%)';
+    return c;
+}
+function visible(c){
+    if(document.hidden||!document.body.contains(c)||c.offsetWidth===0||c.offsetHeight===0)return false;
+    if((S.reading||S.busy)&&$('shell').contains(c))return false;
+    var r=c.getBoundingClientRect(),a=c.parentNode;
+    if(r.right<=0||r.bottom<=0||r.left>=innerWidth||r.top>=innerHeight)return false;
+    while(a&&a!==body){
+        if(a.hidden)return false;
+        if(a.id==='shelf'||a.id==='panel'||a.classList.contains('rail')||a.classList.contains('drawer')){
+            var cr=a.getBoundingClientRect();
+            if(r.left>=cr.right||r.right<=cr.left||r.top>=cr.bottom||r.bottom<=cr.top)return false;
+        }
+        a=a.parentNode;
+    }
+    return true;
+}
+function unload(c){
+    if(!c._img)return;
+    if(c._loading){drawing--;c._loading=false;}
+    release(c._img);c._img=null;
+    c.firstChild.classList.remove('ready');c.firstChild.style.width=c.firstChild.style.height='';
+}
+function size(c){
+    var img=c._img;if(!img||!img.naturalWidth)return;
+    var w=c.clientWidth,h=c.clientHeight;
+    var scale=Math.min(w/img.naturalWidth,h/img.naturalHeight);
+    c.firstChild.style.width=Math.round(scale*img.naturalWidth)+'px';c.firstChild.style.height=Math.round(scale*img.naturalHeight)+'px';
+}
+function load(c){
+    if(!c._vol||c._loading||c._img||c._bad||drawing>=2)return;
+    var img=c._img=new Image();c._loading=true;drawing++;
+    function done(success){
+        if(c._img!==img)return;
+        c._loading=false;drawing--;img.onload=img.onerror=null;
+        if(!success||!visible(c)){c._bad=!success;unload(c);covers();return;}
+        c.firstChild.appendChild(img);size(c);
+        frame(function(){if(c._img===img)c.firstChild.classList.add('ready');});
+        if(selected(c.parentNode)||c.parentNode.id==='portrait')palette(img);
+        covers();
+    }
+    img.onload=function(){done(true);};img.onerror=function(){done(false);};
+    img.src=leaf(c._vol,c._page,Math.max(c.offsetHeight,c.offsetWidth),'cover');
+}
+function paint(){
+    scheduled=false;
+    var list=document.querySelectorAll('#shell .cover,#panel .cover'),priority=[],rest=[];
+    for(var i=0;i<list.length;i++){
+        var c=list[i];
+        if(!visible(c))unload(c);
+        else if(c._img)size(c);
+        else if(selected(c.parentNode)||c.parentNode.id==='portrait')priority.push(c);
+        else rest.push(c);
+    }
+    priority.concat(rest).forEach(load);
+}
+function covers(){if(!scheduled){scheduled=true;frame(paint);}}
+listen(document,'visibilitychange',function(){if(document.hidden)paint();else covers();});
+function connection(ok){
+    S.online=ok;$('phone').classList.toggle('off',!ok);
+    $('phone').setAttribute('aria-label',ok?'手机有响应':'与手机的连接中断');
+}
+function updateView(v){
+    S.view=v;S.books=v.books;S.prefs=v.prefs;S.volumes={};
+    if(!S.reading)arrange({inset:S.prefs.inset});
+    S.books.forEach(function(b){
+        b.editions.forEach(function(ed){
+            ed.volumes.forEach(function(vol,i){S.volumes[vol.id]={book:b,edition:ed,vol:vol,index:i};});
+        });
+    });
+    body.classList.toggle('light',S.prefs.theme===1);body.classList.toggle('still',S.prefs.motion===1);
+    if(S.prefs.color){$('ambient').style.background=$('ambientNext').style.background='none';color='';}
+    if(S.configInput)S.configInput();if(S.preferences)S.preferences.display();
+}
+var viewSeq=0;
+function sync(done,fail){
+    var v=++viewSeq;
+    call('view',{},function(data){
+        if(v!==viewSeq)return;
+        updateView(data);if(done)done();
+    },fail);
+}
+function books(){
+    var list=S.books.slice();
+    if(S.tab===0)list=list.filter(function(b){return b.last&&b.last.vol;}).sort(function(a,b){return b.last.rev-a.last.rev;});
+    if(S.tab===2)list=list.filter(function(b){return b.favorite;});
+    return list;
+}
+function byId(id){return find(S.books,id);}
+function footer(){
+    var keys=$('keys');clear(keys);
+    function hint(name,title,fn){
+        var k=button(keys,'',fn);
+        if(name)el('kbd',k,'',name);el('span',k,'',title);
+    }
+    var d=S.scene==='detail',f=S.list[S.index],row=d&&S.detail?byId(S.detail.book):f;
+    var labels=S.labels||{},ok=labels.ok||'确认',back=labels.back||'返回';
+    if(d)hint('← →','选卷',function(){S.detailZone='rail';focusDetail();});
+    else hint(labels.tabs||'← →','分类',function(){category(1);});
+    if(row)hint(labels.favorite,row.favorite?'取消收藏':'收藏',favorite);
+    if(!d&&S.list.length>1&&S.tab!==0)hint(labels.layout,S.multi?'单行':'网格',layout);
+    if(d)hint(back,'书架',backAction);
+    if(row)hint(ok,d?'打开':S.tab===0?'继续阅读':'详情',activate);
+}
+function head(){
+    var nav=$('categories');clear(nav);
+    ['继续阅读','漫画','收藏'].forEach(function(label,i){
+        var item=button(nav,label,function(){S.tab=i;S.zone='books';S.index=0;home();});
+        if(i===S.tab)item.classList.add('active');
+    });
+    $('phone').onclick=function(){if(!S.online)reconnect();else toast('手机有响应');};
+    $('settings').onclick=function(){S.settings(false);};
+    $('top').hidden=false;
+}
+function category(delta){
+    if(S.scene==='detail'){backAction();return;}
+    S.tab=(S.tab+delta+3)%3;S.index=0;S.zone='books';home();
+}
+function layout(){
+    if(S.tab===0)return;
+    S.grid=!S.multi;home();
+}
+function favorite(){
+    var row=S.scene==='detail'?byId(S.detail.book):S.list[S.index];
+    if(!row)return;
+    call('favorite',{book:row.id,value:!row.favorite},function(){
+        row.favorite=!row.favorite;
+        toast(row.favorite?'已收藏':'已取消收藏');
+        if(S.scene==='detail'&&$('heart'))$('heart').textContent=row.favorite?'取消收藏':'收藏';
+        if(S.scene==='home'&&S.tab===2)home();else footer();
+    });
+}
+function home(keep){
+    S.scene='home';S.reading=false;S.detail=null;
+    arrange({inset:S.prefs.inset});
+    $('shell').hidden=false;$('paper').hidden=true;head();
+    var stage=$('stage'),old=$('shelf'),left=keep&&old?old.scrollLeft:0,top=keep&&old?old.scrollTop:0;clear(stage);
+    S.list=books();S.index=clamp(S.index,0,Math.max(0,S.list.length-1));
+    S.multi=S.tab!==0&&(S.grid===null?S.list.length>=7:S.grid);
+    if(!S.list.length){
+        var empty=el('div',stage,'empty appear');
+        empty.innerHTML='<svg viewBox="0 0 24 24"><path d="M2 5q6-2 10 1 4-3 10-1v15q-6-2-10 1-4-3-10-1zM12 6v15M5 9l4 .5M5 12l4 .5"/></svg>';
+        el('h2',empty,'',S.tab===0?'还没有阅读记录':S.tab===2?'暂无收藏':'书架还是空的');
+        el('p',empty,'',S.tab===1?'在手机的「书库管理」中导入文件夹':S.tab===2?'选择作品后，可以在这里收藏':'选一本漫画，下一次从这里继续');
+        button(empty,S.tab===1?'刷新书架':'浏览漫画',function(){S.tab=1;sync(home);});
+    }else{
+        var shelf=el('div',stage,'appear '+(S.multi?'multi':S.list.length<=6?'center count'+S.list.length:'crowded'));
+        shelf.id='shelf';
+        S.list.forEach(function(b,i){
+            var item=button(shelf,'',function(){S.index=i;S.zone='books';focusHome();activate();},'book');
+            item.setAttribute('aria-label',b.title);item.dataset.book=b.id;
+            cover(item,S.tab===0?b.last.vol:b.cover,b.title);
+            el('span',el('div',item,'bookTitle'),'',b.title);
+        });
+        shelf.scrollLeft=left;shelf.scrollTop=top;listen(shelf,'scroll',covers);
+    }
+    focusHome();footer();covers();
+}
+function focusHome(){
+    var shelf=$('shelf'),item;
+    if(S.zone==='tabs')item=$('categories').children[S.tab];
+    else if(S.zone==='settings')item=$('settings');
+    else item=shelf?shelf.children[S.index]:$('stage').querySelector('button');
+    choose(item,$('shell'));
+    if(shelf&&item&&item.classList.contains('book')){
+        reveal(item,shelf,S.multi);
+        var t=item.querySelector('.bookTitle');
+        t.classList.toggle('long',t.scrollWidth>t.clientWidth+1);
+        var rect=t.getBoundingClientRect();t.style.marginLeft=(rect.left<10?10-rect.left:rect.right>innerWidth-10?innerWidth-10-rect.right:0)+'px';
+        palette(item.querySelector('img'));
+    }
+    footer();covers();
+}
+
+function rail(parent,edition,selectedIndex,callback){
+    var strip=el('div',parent,'rail');
+    edition.volumes.forEach(function(v,i){
+        var cell=button(strip,'',function(){callback(i);},'vol');
+        cell.setAttribute('aria-label',v.caption+' '+v.name);
+        cover(cell,v.id,v.caption);el('span',cell,'cap',v.label);
+    });
+    listen(strip,'scroll',covers);
+    if(strip.children[selectedIndex]){
+        var item=strip.children[selectedIndex];
+        strip.scrollLeft=item.offsetLeft-(strip.offsetWidth-item.offsetWidth)/2;
+    }
+    return strip;
+}
+function chooseEdition(){
+    var b=byId(S.detail.book);
+    var choices=b.editions.map(function(ed){
+        return [ed.name+' · '+ed.volumes.length+' 卷',function(){
+            call('edition',{book:b.id,value:ed.id},function(){
+                b.picked=ed.id;detail(b,ed.id);
+            });
+        }];
+    });
+    popup('选择版本','各版本单独保存阅读进度。',choices);
+}
+function detail(b,edition,selectedVolume,zone){
+    if(!b){home();return;}
+    if(S.scene==='home'){
+        var sc=$('shelf');S.backTo={left:sc?sc.scrollLeft:0,top:sc?sc.scrollTop:0,book:b.id};
+    }
+    var ed=find(b.editions,edition||b.picked),missing=!ed;
+    if(!ed)ed=b.editions[0];
+    var v=find(ed.volumes,selectedVolume||ed.resume)||ed.volumes[0];
+    S.detail={book:b.id,ed:ed.id,vol:v.id,index:ed.volumes.indexOf(v),lost:missing,relocate:!!ed.missing};
+    S.scene='detail';S.detailZone=zone||'read';head();
+    var stage=$('stage');clear(stage);
+    var d=el('div',stage,'appear');d.id='detail';
+    var feature=el('div',d);feature.id='feature';el('div',feature).id='portrait';
+    var info=el('div',feature);info.id='info';
+    button(info,ed.name+'   ▾',chooseEdition,'edition').id='versions';
+    el('h1',info,'',b.title);el('p',info).id='summary';
+    var a=el('div',info,'actions');
+    button(a,'在此阅读',function(){
+        if(S.detail.relocate){S.detailZone='rail';focusDetail();toast('请确认要打开的卷册，或在手机重新定位');return;}
+        openVolume(S.detail.vol);
+    },'primary').id='read';
+    button(a,'从头开始',function(){
+        if(S.detail.lost){chooseEdition();return;}
+        openVolume(ed.volumes[0].id,1);
+    }).id='begin';
+    button(a,b.favorite?'取消收藏':'收藏',favorite).id='heart';
+    rail(d,ed,S.detail.index,function(i){setVolume(i);openVolume(S.detail.vol);});
+    setVolume(S.detail.index,true);footer();
+    if(missing)chooseEdition();
+}
+function setVolume(i,init){
+    var state=S.detail,ed=find(byId(state.book).editions,state.ed),vol=ed.volumes[clamp(i,0,ed.volumes.length-1)];
+    state.index=ed.volumes.indexOf(vol);state.vol=vol.id;
+    if(!init){S.detailZone='rail';state.relocate=false;}
+    var portrait=$('portrait');clear(portrait);cover(portrait,vol.id,vol.caption);
+    var p=vol.pos,summary=vol.caption+' / 共 '+ed.volumes.length+' 卷   ·   '+(p.page?'第 '+p.page+' / '+p.total+' 页':'尚未阅读');
+    if(vol.duplicate||vol.gap)summary+=(vol.duplicate?' · 重号 ':' · 前方缺卷 ')+vol.name;
+    $('summary').textContent=state.lost?'原版本不可用，请手动选择':state.relocate?'原卷或图片不可用，请手动选卷或在手机重新定位':vol.issue||summary;
+    $('read').textContent=state.relocate?'选择卷册':p.page?'继续阅读':'开始阅读';
+    focusDetail();covers();
+}
+function focusDetail(){
+    var rail=$('detail').querySelector('.rail'),vol=rail.children[S.detail.index];
+    choose(S.detailZone==='rail'?vol:$(S.detailZone),$('shell'));
+    reveal(vol,rail,false);covers();
+}
+function activate(){
+    if(S.scene==='detail'){
+        if(S.detailZone==='rail')openVolume(S.detail.vol);else $(S.detailZone).click();
+    }else if(S.zone==='settings')S.settings(false);
+    else if(S.zone==='tabs'){S.zone='books';S.index=0;home();}
+    else if(!S.list.length)$('stage').querySelector('button').click();
+    else if(S.tab===0){
+        var p=S.list[S.index].last;
+        openVolume(p.vol,p.page,p.y,p.image);
+    }else detail(S.list[S.index]);
+}
+function openVolume(id,page,y,image){
+    var item=S.volumes[id];
+    if(!item||!item.vol.available){
+        toast('原卷不可用，请在手机重新授权或定位');return;
+    }
+    if(S.detail&&S.detail.lost){chooseEdition();return;}
+    function go(){S.open({vol:id,page:page||0,y:y||0,image:image||'',base:item.book.rev});}
+    if((item.vol.duplicate||item.vol.gap)&&S.tab!==0)
+        popup('请核对卷册',(item.vol.duplicate?'发现重号 · ':'前方缺卷 · ')+item.vol.name,[['打开本卷',go],['取消',function(){}]]);
+    else go();
+}
+function backAction(){
+    if(S.reading||S.busy){S.exit();return;}
+    if(S.scene==='detail'){
+        var old=S.backTo;home();
+        if(old&&$('shelf')){$('shelf').scrollLeft=old.left;$('shelf').scrollTop=old.top;}
+    }else if(S.zone!=='books'){S.zone='books';focusHome();}
+    else{S.zone='tabs';focusHome();}
+}
+function navigate(action){
+    var left=action==='left',right=action==='right',up=action==='up',down=action==='down',fast=action==='in'||action==='out';
+    var delta=left||action==='out'?-1:1;
+    if(action==='back'){backAction();return true;}
+    if(action==='ok'){activate();return true;}
+    if(action==='menu'||action==='settings'){S.settings(false);return true;}
+    if(action==='favorite'||action==='bookmark'){favorite();return true;}
+    if(action==='recent'){S.index=0;S.tab=0;home();return true;}
+    if(action==='dual'){layout();return true;}
+    if(S.scene==='detail'){
+        var ids=['read','begin','heart'],n=ids.indexOf(S.detailZone);
+        if(action==='prev')backAction();
+        else if(action==='next')activate();
+        else if(up)S.detailZone=S.detailZone==='rail'?'read':'versions';
+        else if(down)S.detailZone=S.detailZone==='versions'?'read':'rail';
+        else if(left||right||fast){
+            if(S.detailZone==='rail'||fast)setVolume(S.detail.index+delta*(fast?7:1));
+            else if(S.detailZone==='versions')chooseEdition();
+            else S.detailZone=ids[clamp(n+delta,0,2)];
+        }else return false;
+        if(S.scene==='detail')focusDetail();return true;
+    }
+    if(action==='prev'||action==='next'){category(action==='prev'?-1:1);return true;}
+    if(S.zone==='settings'){
+        if(left){S.zone='tabs';S.tab=2;home();}
+        else if(down){S.zone='books';focusHome();}
+        else if(up)S.settings(false);
+        return true;
+    }
+    if(S.zone==='tabs'){
+        if(left||right){
+            if(right&&S.tab===2)S.zone='settings';
+            else{S.tab=clamp(S.tab+delta,0,2);S.index=0;home();}
+        }else if(down)S.zone='books';
+        focusHome();return true;
+    }
+    if(up&&(!S.multi||S.index<6))S.zone='tabs';
+    else if(down&&(!S.multi||S.index+6>=S.list.length)){
+        // Shoulder-only fallback: ↓ exposes actionable confirm/back choices.
+        var b=S.list[S.index];
+        if(b)popup(b.title,'选择操作',[[S.tab===0?'继续阅读':'作品详情',activate],[b.favorite?'取消收藏':'收藏',favorite],['设置',function(){S.settings(false);}]]);
+        else activate();return true;
+    }else if(left||right||up||down||fast)S.index=clamp(S.index+(fast?delta*(S.multi?12:6):up?-6:down?6:delta),0,Math.max(0,S.list.length-1));
+    else return false;
+    focusHome();return true;
+}
+function backShell(){
+    var detailState=S.detail,zone=S.detailZone;
+    if(detailState)detail(byId(detailState.book),detailState.ed,detailState.vol,zone);
+    else{
+        var b=S.list[S.index];
+        if(b){var next=find(books(),b.id);if(next)S.index=books().indexOf(next);}
+        home(true);
+    }
+}
+function applySetting(book,key,value,done,failed){
+    var fields={};if(key&&value!==null)fields[key]=value;
+    call('prefs',{book:book,fields:fields,reset:!key,version:S.view.preferenceVersion,inherit:key&&value===null?key:undefined},function(next){
+        S.view.preferenceVersion=next.version;delete next.version;
+        if(book){var b=byId(book);if(b){if(!key)b.prefs={};else if(value===null)delete b.prefs[key];else b.prefs[key]=value;}}
+        else{
+            S.prefs=next;S.view.prefs=next;if(!key)S.view.custom={};else S.view.custom[key]=value;
+            if(!S.reading)arrange({inset:next.inset});
+            body.classList.toggle('light',next.theme===1);body.classList.toggle('still',next.motion===1);
+            if(next.color){$('ambient').style.background=$('ambientNext').style.background='none';color='';}
+        }
+        if(S.configInput)S.configInput();if(done)done(next);
+    },failed);
+}
+function effective(book){return extend(extend({},S.prefs),book&&byId(book)?byId(book).prefs:{});}
+// Never persist identity or content in the browser. Only the phone can match
+// a fresh portal landing to a confirmed display from the same service.
+function resume(ticket){
+    if(!ticket||S.prefs.resume)return false;
+    var e=S.volumes[ticket.vol],p=e&&e.book.last;
+    if(!e||!p||p.writer!==ticket.writer||ticket.rev!==p.rev||p.rev!==e.book.rev||
+        ticket.stamp!==e.vol.stamp||p.vol!==ticket.vol||p.edition!==e.edition.id||e.book.picked!==p.edition||
+        p.device!=='ns'||p.missing||e.edition.missing||!e.vol.available){
+        toast('上次的书或进度有变化，请选择继续阅读',3200);return false;
+    }
+    S.open({vol:p.vol,page:p.page,image:p.image,y:p.y,base:p.rev,why:'reentry'});
+    return true;
+}
+var startup;
+function start(){
+    clock();setInterval(clock,15000);
+    function fail(msg){
+        $('start').hidden=false;$('start').querySelector('b').textContent=msg;
+        clearTimeout(startup);startup=setTimeout(function(){
+            if(!S.alive)return;
+            req('/api/ping',null,function(res){
+                if(!S.alive)return;
+                var info;try{info=JSON.parse(res.value);}catch(ignore){}
+                if(!info||!replaceSession(info)){fail('请核对手机服务，版本变更后请重新进入');return;}
+                join();
+            },4000);
+        },3500);
+    }
+    function join(){
+    call('join',{run:+run.slice(run.lastIndexOf('-')+1),
+        shape:[navigator.platform||'-',screen.width,screen.height,window.devicePixelRatio||1,navigator.language||'-'].join('|')},function(data){
+        S.id=data.id;
+        sync(function(){
+            S.tab=S.books.some(function(b){return b.last.vol;})?0:1;
+            $('start').hidden=true;connection(true);if(!resume(data.resume))home();
+            S.attach();S.poll();
+        },fail);
+    },fail);
+    }
+    join();
+}
+extend(S,{$:$,el:el,button:button,find:find,byId:byId,now:now,clamp:clamp,extend:extend,clear:clear,
+    measure:measure,arrange:arrange,point:point,rect:logicalRect,
+    unique:unique,url:unique,req:req,call:call,leaf:leaf,release:release,listen:listen,frame:frame,choose:choose,reveal:reveal,
+    toast:toast,popup:popup,closePopup:closePopup,modalAction:modalAction,cover:cover,covers:covers,
+    connection:connection,replaceSession:replaceSession,sync:sync,home:home,focusHome:focusHome,detailPage:detail,backShell:backShell,rail:rail,
+    navigate:navigate,applySetting:applySetting,effective:effective,reconnect:reconnect,footer:footer,start:start});
+function resized(){
+    if(S.reading&&S.resize)S.resize();else arrange({inset:S.prefs.inset});
+    covers();
+}
+listen(window,'resize',resized);
+if(window.visualViewport){listen(window.visualViewport,'resize',resized);listen(window.visualViewport,'scroll',resized);}
+listen(document,'fullscreenchange',resized);listen(document,'webkitfullscreenchange',resized);
+listen(window,'pageshow',function(e){if(e.persisted)reconnect();});
+listen(window,'pagehide',function(){
+    S.alive=false;clearTimeout(startup);
+    if(S.id){
+        try{
+            var x=new XMLHttpRequest();x.open('POST',unique('/api/shelf?do=leave'),true);
+            x.setRequestHeader('X-Lab',sid);x.setRequestHeader('Content-Type','application/json');
+            x.send(JSON.stringify({op:'leave',id:S.id}));
+        }catch(ignore){}
+    }
+});
+}(window,document));
