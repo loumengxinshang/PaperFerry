@@ -126,6 +126,9 @@ final class Reading {
     static void require(boolean valid,String error){if(!valid)throw new IllegalArgumentException(error);}
     static int toolbar(JSONObject prefs){return new int[]{5000,3000,8000,0}[prefs.optInt("toolbar")];}
     static int fit(JSONObject prefs){return prefs.optInt("layout")==3?3:prefs.optInt("fit");}
+    static boolean continuous(Volume v,JSONObject prefs){
+        return prefs.optInt("layout")==4&&(v.pdf||!(prefs.optInt("mode")==2||v.strip&&prefs.optInt("mode")==0));
+    }
     static boolean strip(Volume vol,JSONObject prefs){
         return prefs.optInt("layout")==4||!vol.pdf&&(prefs.optInt("mode")==2||vol.strip&&prefs.optInt("mode")==0);
     }
@@ -262,7 +265,7 @@ final class Reading {
                         sizes.put(ratio);
                     }
                 }else for(Entry e:v.pages)sizes.put(e.width>0&&e.height>0?(double)e.height/e.width:1);
-                boolean continuous=prefs.optInt("layout")==4&&(v.pdf||!(prefs.optInt("mode")==2||v.strip&&prefs.optInt("mode")==0));
+                boolean continuous=continuous(v,prefs);
                 return put(put(result(v,target,count,specs,true,continuous?0:clamp(y,0,1),target==count&&y>=1),
                         "ratios",sizes),"continuous",continuous);
             }

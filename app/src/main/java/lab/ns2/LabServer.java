@@ -13,7 +13,7 @@ import static lab.ns2.Records.obj;
 /** One exchange per socket. HTTP/1.x subset shared with the desktop harness. */
 final class LabServer implements Closeable {
     interface Assets { InputStream open(String path)throws IOException; long size(String path)throws IOException; }
-    static final String VERSION="1.5.0+15";
+    static final String VERSION="1.5.1+18";
     static final String POLICY="Cache-Control: no-store, no-cache, must-revalidate, max-age=0\r\n"+
         "Pragma: no-cache\r\nExpires: Thu, 01 Jan 1970 00:00:00 GMT\r\n";
     final String session=UUID.randomUUID().toString().substring(0,12);
@@ -60,12 +60,15 @@ final class LabServer implements Closeable {
         this(assets,db,profile,port,local,null);
     }
     LabServer(Assets assets,Records db,JSONObject profile,int port,boolean local,Library library)throws IOException{
-        hub=library==null?null:new ReaderHub(library);
+        hub=library==null?null:new ReaderHub(library,renders);
         this.assets=assets;this.db=db;this.profile=profile;
         loopback=local;
         listener=bind(port);
         this.port=listener.getLocalPort();
         timer.setRemoveOnCancelPolicy(true);
+        if(hub!=null)timer.scheduleWithFixedDelay(hub.bands::expire,2,2,TimeUnit.SECONDS);
+        if(hub!=null)timer.scheduleWithFixedDelay(hub::expire,5,5,TimeUnit.SECONDS);
+        db.log.phone("network","serviceStart");
         startListener(listener);
     }
     private ServerSocket bind(int number)throws IOException{
@@ -121,6 +124,7 @@ final class LabServer implements Closeable {
             if(closed)return;
             closed=true;listenerLost=null;
         }
+        db.log.phone("network","serviceStop","requests",requests.get());
         stopPortal();
         shut(listener);
         pool.shutdownNow();
@@ -212,7 +216,19 @@ final class LabServer implements Closeable {
                 else logWeb();
             }
         }
-        void logWeb(){Portal p=portal;if(p!=null)p.landing(this);}
+        boolean bandHit;
+        String operation="";
+        void logWeb(){
+            Portal p=portal;if(p!=null)p.landing(this);
+            Diagnostics log=db.log;
+            if(!log.enabled||operation.equals("diagnostic"))return;
+            boolean failed=status>=400||!problem.isEmpty()||status==0;
+            if(quietPoll&&!failed&&!log.verbose)return;
+            String route=path.equals("/leaf")?"image":path.equals("/api/shelf")?"api":"resource";
+            log.phone(failed?"errors":"network",route,"status",status,"op",operation,
+                "trace",Diagnostics.trace(query.getOrDefault("op","")),"bytes",sent,"hit",bandHit,
+                "ms",(System.nanoTime()-nano)/1000000,"render",renderDuration);
+        }
         int budget=16384;
         String line()throws IOException{
             StringBuilder b=new StringBuilder();
@@ -310,8 +326,12 @@ final class LabServer implements Closeable {
                 boolean pageImage=!op.equals("cover")&&!op.equals("preview")&&!method.equals("HEAD");
                 renderAt=System.currentTimeMillis();
                 long before=System.nanoTime();
-                byte[] bytes=hub.library.engine.jpeg(volume,spec);
+                boolean band=pageImage&&query.containsKey("from")&&!op.startsWith("hd")&&!op.startsWith("lens");
+                byte[] bytes=band?hub.bands.take(volume,spec):null;
+                boolean hit=bytes!=null;bandHit=hit;
+                if(!hit)bytes=hub.library.engine.jpeg(volume,spec);
                 renderDuration=(System.nanoTime()-before)/1000000;
+                if(band&&!hit)hub.bands.record(renderDuration);
                 if(pageImage)rendered=new RenderSample(id,renderAt,System.currentTimeMillis(),renderDuration);
                 if(s.isClosed()||hub.closed)throw new Bad(409);
                 long[] range;
@@ -419,7 +439,9 @@ final class LabServer implements Closeable {
             JSONObject data=new JSONObject(body);
             if(path.equals("/api/shelf")){
                 if(hub==null)throw new Bad(409);
-                quietPoll=data.optString("op").equals("poll");
+                String op=data.optString("op");
+                if(op.matches("join|poll|diagnostic|ack|time|viewport|leave|home|plan|applyView|dimensions|recover|display|view|mark|favorite|edition|prefs"))operation=op;
+                quietPoll=op.equals("poll");
                 if(data.optString("op").equals("join")&&data.optLong("run")>requests.get())throw new Bad(400);
                 try{json(hub.request(ip,data));}
                 catch(ReaderHub.Expired e){

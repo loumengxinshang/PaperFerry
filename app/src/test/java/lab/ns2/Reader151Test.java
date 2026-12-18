@@ -1,0 +1,364 @@
+package lab.ns2;
+
+import android.app.Activity;
+import android.graphics.Bitmap;
+import android.os.Looper;
+import java.io.*;
+import java.util.zip.ZipInputStream;
+import java.util.zip.ZipEntry;
+import static java.nio.charset.StandardCharsets.UTF_8;
+import java.nio.file.Files;
+import java.time.Duration;
+import java.util.*;
+import java.util.concurrent.atomic.AtomicInteger;
+import org.json.JSONObject;
+import org.junit.Test;
+import org.junit.runner.RunWith;
+import org.robolectric.*;
+import org.robolectric.annotation.*;
+import static lab.ns2.Catalog.*;
+import static lab.ns2.Reading.*;
+import static lab.ns2.Records.obj;
+import static org.junit.Assert.*;
+import static org.robolectric.Shadows.shadowOf;
+
+@RunWith(RobolectricTestRunner.class)
+@Config(sdk=35)
+@LooperMode(LooperMode.Mode.PAUSED)
+public class Reader151Test {
+    final Library db;
+    final Volume vol;
+    final String book;
+    public Reader151Test() throws Exception {
+        db=new Library(Files.createTempDirectory("pf151").toFile(),new Engine(){
+            public Document open(Volume v){
+                return new Document(){
+                    public int count(){return 100;}
+                    public int[] size(int page){return new int[]{800,1200};}
+                    public void close(){}
+                };
+            }
+            public byte[] jpeg(Volume v,Render r){throw new AssertionError();}
+        });
+        Source src=new ImportTest.Files("PDF单页/01.pdf","PDF单页/02.pdf").scan("海岛",AUTO,db.index);
+        db.update(src);
+        vol=db.index.volumes.values().iterator().next();book=vol.edition.book.id;
+    }
+    JSONObject show(ReaderSession s,int seq,int page,long follow) throws Exception {
+        s.plan(obj("vol",vol.id,"seq",seq,"page",page));
+        JSONObject input=obj("seq",seq,"order",seq,"page",page);
+        if(follow>=0){put(input,"accept",follow);put(input,"follow",true);}
+        return s.display(input);
+    }
+    static long at(java.time.LocalDate day,int seconds){
+        return day.atStartOfDay(java.time.ZoneId.systemDefault()).toInstant().toEpochMilli()+seconds*1000L;
+    }
+    @Test public void timeUnionCorrectionsAndBackupStayIndependent()throws Exception {
+        java.time.LocalDate day=java.time.LocalDate.now().minusDays(1);
+        long start=at(day,19*3600),gen=db.generation,stamp=db.phoneGeneration;
+        ReadingTime time=db.time;
+        for(int t=0;t<=3600;t+=5){
+            if(t<=1800)time.beat("a","phone",book,start+t*1000L,t<1800,0);
+            if(t>=1200)time.beat("b","ns",book,start+t*1000L,t<3600,0);
+        }
+        ReadingTime.Summary sum=time.summary("",day);
+        assertEquals(1800,sum.phone);assertEquals(2400,sum.ns);assertEquals(3600,sum.total);
+        assertEquals(1,sum.days);assertEquals(1,sum.streak);
+        db.editTime(book,"phone",day,2100);
+        assertEquals(3900,time.summary(book,day).total);
+        JSONObject backup=db.backup(false);
+        db.editTime(book,"phone",day,0);assertEquals(2400,time.summary("",day).total);
+        db.editTime(book,"phone",day,-1);assertEquals(3600,time.summary("",day).total);
+        assertEquals(gen,db.generation);assertEquals(stamp,db.phoneGeneration);assertEquals(0,db.revision(book));
+        db.restore(backup,false,true);
+        Library reopened=new Library(db.root,db.engine);
+        assertEquals(3900,reopened.time.summary("",day).total);
+        backup.remove("readingTime");
+        reopened.restore(backup,false,true);
+        assertEquals(3900,reopened.time.summary("",day).total);
+        reopened.editTime(book,"phone",day,-1);
+        assertEquals(3600,reopened.time.summary("",day).total);
+    }
+    @Test public void idleAndGapsDoNotBillAndMidnightSplits(){
+        java.time.LocalDate day=java.time.LocalDate.now().minusDays(2);
+        long start=at(day,86398);ReadingTime t=db.time;
+        t.beat("x","ns",book,start,true,0);
+        t.beat("x","ns",book,start+5000,true,0);
+        t.beat("x","ns",book,start+100000,true,301000);
+        t.beat("x","ns",book,start+101000,false,301000);
+        ReadingTime.Summary s=t.summary("",day.plusDays(1));
+        assertEquals(2,s.days);assertEquals(5,s.total);assertEquals(3,s.today);assertEquals(2,s.streak);
+        t.beat("x","ns",book,start+102000,true,600000);
+        t.beat("x","ns",book,start+104000,true,600000);
+        assertEquals(5,t.summary("",day.plusDays(1)).total);
+    }
+    @Test public void timeCheckpointsAndRejectsDamagedBackup()throws Exception {
+        java.time.LocalDate day=java.time.LocalDate.now().minusDays(1);
+        long start=at(day,3600);
+        for(int t=0;t<=30;t+=2)db.heartbeat("phone","phone",book,true,0,start+t*1000);
+        assertEquals(30,new Library(db.root,db.engine).time.summary("",day).total);
+        JSONObject bad=db.backup(false);
+        bad.getJSONArray("readingTime").getJSONObject(0).getJSONArray("spans").put(1,90000);
+        try{db.restore(bad,false,true);fail("out-of-day span accepted");}catch(IllegalArgumentException expected){}
+        assertEquals(30,db.time.summary("",day).total);
+        db.heartbeat("phone","phone",book,false,0,start+32100);
+        assertEquals(32,new Library(db.root,db.engine).time.summary("",day).total);
+    }
+    @Test public void phonePreparesBothDirectionsAndDropsOnExit()throws Exception {
+        AtomicInteger count=new AtomicInteger();
+        Library library=new Library(db.root,new Engine(){
+            public Document open(Volume v)throws Exception{return db.engine.open(v);}
+            public byte[] jpeg(Volume v,Render spec){count.incrementAndGet();return new byte[128];}
+        });
+        Volume v=library.index.volumes.get(vol.id);
+        library.settings("ns","",obj("layout",4,"crop",0),false);
+        try(PhoneBands bands=new PhoneBands(library,new java.util.concurrent.Semaphore(2))){
+            JSONObject view=obj("vol",v.id,"stamp",v.stamp,"strip",true,"continuous",true,"total",100,"seq",1);
+            JSONObject window=obj("seq",1,"first",50,"last",50,"top",.4,"bottom",.6,"edge",1280,"span",.75,"dir",0);
+            bands.update("r",view,window);
+            ImportTest.await(()->bands.diagnostics().optInt("bands")>=4);
+            JSONObject prefs=library.prefs("ns",book);
+            assertNotNull(bands.take(v,new Render(50,1280,prefs,0,.2,1,.4)));
+            assertNotNull(bands.take(v,new Render(50,1280,prefs,0,.6,1,.8)));
+            assertNull(bands.take(v,new Render(50,1280,prefs,0,.6,1,.8)));
+            bands.drop("r");assertEquals(0,bands.diagnostics().optInt("kb"));
+            assertEquals(0,bands.diagnostics().optInt("bands"));
+            library.aheadMode=0;
+            bands.update("r",view,window);assertEquals(0,bands.diagnostics().optInt("bands"));
+            assertEquals(0,PhoneBands.budget(0));
+        }
+    }
+    @Test public void nativeTimeEditorAndSettingsNavigation()throws Exception {
+        try(org.robolectric.android.controller.ActivityController<MainActivity> c=Robolectric.buildActivity(MainActivity.class).setup()){
+            Studio ui=c.get().studio;
+            ImportTest.await(()->ui.ready&&!ui.loading);
+            ui.lib=db;ui.seen=db.phoneGeneration;ui.books.clear();
+            ui.books.add(db.view(true).getJSONArray("books").getJSONObject(0));
+            ui.tab("settings");
+            assertNotNull(ImportTest.find(ui.content,"阅读统计"));
+            assertNull(ImportTest.find(ui.content,"缓存"));
+            assertTrue(ImportTest.find(ui.content,"日志导出").getParent() instanceof android.view.View);
+            ui.go("logs");
+            for(String label:new String[]{"标记刚刚发生的问题","导出双端日志","仅导出手机日志","仅导出 NS2 日志","清空日志"})
+                assertNotNull(label,ImportTest.find(ui.content,label));
+            ui.back();
+            ui.pref("ns","");assertNotNull(ImportTest.find(ui.content,"手机端双向预读"));
+            java.time.LocalDate day=java.time.LocalDate.now().minusDays(1);
+            db.editTime(book,"phone",day,3600);
+            ui.times.open(book);
+            android.view.View label=ImportTest.find(ui.content,day+" · 手机");
+            assertNotNull(label);assertTrue(((android.view.View)label.getParent()).performClick());
+            android.app.AlertDialog editor=org.robolectric.shadows.ShadowAlertDialog.getLatestAlertDialog();
+            android.view.View root=editor.getWindow().getDecorView();
+            ((android.widget.EditText)ImportTest.find(root,"小时")).setText("2");
+            ((android.widget.EditText)ImportTest.find(root,"分钟")).setText("15");
+            editor.getButton(android.app.AlertDialog.BUTTON_POSITIVE).performClick();
+            ImportTest.await(()->db.time.summary(book,day).total==8100);
+            ui.times.open("");assertNotNull(ImportTest.find(ui.content,"阅读时长排行"));
+            ui.tab("home");assertNotNull(ImportTest.find(ui.content,"今日阅读"));
+            assertEquals(0,db.revision(book));
+        }
+    }
+    @Test public void noEchoInBothDirections()throws Exception {
+        ReaderSession phone=new ReaderSession(db,"phone"),ns=new ReaderSession(db,"ns");
+        show(phone,1,50,-1);
+        long base=db.revision(book);
+        assertTrue(show(ns,1,50,-1).getBoolean("unchanged"));
+        assertNull(phone.conflict());
+        assertEquals(base,db.revision(book));
+        for(int n=2;n<=8;n++){
+            ReaderSession writer=n%2==0?ns:phone,reader=writer==ns?phone:ns;
+            assertTrue(show(writer,n,n+49,-1).getBoolean("saved"));
+            long rev=reader.conflict().getLong("rev");
+            assertEquals(base+n-1,rev);
+            assertTrue(show(reader,n,n+49,rev).getBoolean("unchanged"));
+            assertEquals(writer.id,db.last(book).getString("writer"));
+            assertEquals(rev,db.revision(book));assertEquals(rev,reader.revision());
+            assertNull(reader.conflict());assertNull(writer.conflict());
+        }
+    }
+    @Test public void staleFollowAndSimultaneousEditCannotOverwrite()throws Exception {
+        ReaderSession phone=new ReaderSession(db,"phone"),ns=new ReaderSession(db,"ns");
+        show(phone,1,50,-1);show(ns,1,50,-1);
+        long second=show(phone,2,51,-1).getLong("rev");
+        long newest=show(phone,3,52,-1).getLong("rev");
+        assertTrue(show(ns,2,51,second).getBoolean("conflict"));
+        assertTrue(show(ns,3,49,-1).getBoolean("conflict"));
+        assertEquals(newest,db.revision(book));assertEquals(52,db.last(book).getInt("page"));
+        assertTrue(ns.display(obj("seq",3,"order",4,"page",49,"accept",newest)).getBoolean("saved"));
+        assertEquals(newest+1,db.revision(book));assertEquals(49,db.last(book).getInt("page"));
+    }
+    @Test public void preferenceWritesLeavePhoneShelfAlone()throws Exception {
+        long gen=db.phoneGeneration,shape=db.phoneStructure(),before=db.generation;
+        db.settings("phone","",obj("theme",1),false);
+        db.settings("ns",book,obj("layout",4),false);
+        db.inherit("ns",book,"layout");
+        db.viewSettings(book,obj("paper",3),new org.json.JSONArray(),db.preferenceVersion);
+        assertEquals(before+4,db.generation);assertEquals(gen,db.phoneGeneration);
+        assertEquals(shape,db.phoneStructure());
+        db.change(book,"favorite",true);
+        assertTrue(db.phoneGeneration>gen);assertTrue(db.phoneStructure()>shape);
+    }
+    @Test public void remoteMinimumFollowsLayout()throws Exception {
+        ReaderHub.Client client=new ReaderHub.Client(db,"127.0.0.1",0,1);
+        client.scene="read";show(client.reader,1,3,-1);
+        client.status(obj("zoom",70,"scene","read"));
+        assertEquals(100,client.zoom);assertFalse(client.possible("smaller"));
+        db.settings("ns","",obj("layout",4),false);show(client.reader,2,3,-1);
+        client.status(obj("zoom",100,"scene","read"));assertTrue(client.possible("smaller"));
+        client.status(obj("zoom",30,"scene","read"));assertFalse(client.possible("smaller"));
+        assertEquals(50,client.zoom);assertTrue(client.possible("larger"));
+    }
+    @Test public void visibleCoversRetryShareDecodeAndSurviveEviction() throws Exception {
+        try(org.robolectric.android.controller.ActivityController<Activity> controller=Robolectric.buildActivity(Activity.class).setup()){
+            Activity activity=controller.get();
+            PhoneStore store=PhoneStore.get(activity);
+            Library before=store.await();
+            AtomicInteger reads=new AtomicInteger();
+            CoverLoader loader=new CoverLoader(store,(v,page,edge)->{
+                if(reads.incrementAndGet()==1)throw new IOException("transient");
+                return Bitmap.createBitmap(20,30,Bitmap.Config.ARGB_8888);
+            });
+            try{
+                store.library=db;
+                Ui ui=new Ui(activity){@Override CoverLoader coverLoader(){return loader;}};
+                android.widget.LinearLayout row=new android.widget.LinearLayout(activity);
+                Ui.Art a=ui.cover(row,vol.id,1,"海岛",60,80,null);
+                Ui.Art b=ui.cover(row,vol.id,1,"海岛",60,80,null);
+                activity.setContentView(row);
+                controller.visible().windowFocusChanged(true);
+                // Advance through a real traversal before expecting a visible image request.
+                shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(48));
+                // Robolectric's attached decor starts with a hidden window. Supply
+                // the window-manager transition and keep real layout/visibility checks.
+                Object info=org.robolectric.util.ReflectionHelpers.getField(a,"mAttachInfo");
+                org.robolectric.util.ReflectionHelpers.setField(info,"mWindowVisibility",android.view.View.VISIBLE);
+                row.dispatchWindowVisibilityChanged(android.view.View.VISIBLE);
+                assertTrue(a.visibleNow());
+                assertTrue("cover B: "+b.getWidth()+" x "+b.getHeight(),b.visibleNow());
+                ImportTest.await(()->a.retryPending&&b.retryPending);
+                assertEquals(1,reads.get());
+                shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(300));
+                ImportTest.await(()->a.getDrawable()!=null&&b.getDrawable()!=null);
+                assertEquals(2,reads.get());
+                for(int turn=0;turn<50;turn++){
+                    org.robolectric.util.ReflectionHelpers.setField(info,"mWindowVisibility",android.view.View.GONE);
+                    row.dispatchWindowVisibilityChanged(android.view.View.GONE);
+                    a.check();b.check();
+                    if(turn%10==0)loader.clear();
+                    org.robolectric.util.ReflectionHelpers.setField(info,"mWindowVisibility",android.view.View.VISIBLE);
+                    row.dispatchWindowVisibilityChanged(android.view.View.VISIBLE);
+                    shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(32));
+                    assertNotNull(a.getDrawable());assertNotNull(b.getDrawable());
+                    assertEquals(1f,a.getAlpha(),0);assertEquals(1f,b.getAlpha(),0);
+                }
+                assertEquals(2,reads.get());
+                a.release();a.check();ImportTest.await(()->a.getDrawable()!=null);assertEquals(3,reads.get());
+                a.release();a.check();assertNotNull(a.getDrawable());assertEquals(3,reads.get());
+                loader.clear();
+                assertFalse(((android.graphics.drawable.BitmapDrawable)b.getDrawable()).getBitmap().isRecycled());
+                a.release();a.check();ImportTest.await(()->a.getDrawable()!=null);
+                assertEquals(4,reads.get());
+            }finally{store.library=before;}
+        }
+    }
+
+    @Test public void diskCoverSurvivesLoaderRecreationButHonorsRevision()throws Exception{
+        PhoneStore store=PhoneStore.get(RuntimeEnvironment.getApplication());
+        File folder=Files.createTempDirectory("pf-art").toFile();
+        AtomicInteger loads=new AtomicInteger(),shows=new AtomicInteger();
+        CoverLoader.Decoder d=(v,p,e)->{
+            loads.incrementAndGet();
+            return Bitmap.createBitmap(32,48,Bitmap.Config.ARGB_8888);
+        };
+        CoverLoader.Listener done=image->{assertNotNull(image);shows.incrementAndGet();};
+        new CoverLoader(store,folder,d).request(vol,1,320,done);
+        ImportTest.await(()->shows.get()==1&&folder.listFiles((f,n)->n.endsWith(".png")).length==1);
+        new CoverLoader(store,folder,d).request(vol,1,320,done);
+        ImportTest.await(()->shows.get()==2);
+        assertEquals(1,loads.get());
+        vol.stamp+="changed";
+        new CoverLoader(store,folder,d).request(vol,1,320,done);
+        ImportTest.await(()->shows.get()==3);
+        assertEquals(2,loads.get());
+        for(String name:folder.list())assertFalse(name.contains(vol.id));
+    }
+    static Map<String,String> archive(Diagnostics log,int scope,int device)throws Exception{
+        ByteArrayOutputStream stream=new ByteArrayOutputStream();
+        log.export(stream,scope,device,obj("version",LabServer.VERSION));
+        Map<String,String> out=new HashMap<>();
+        try(ZipInputStream zip=new ZipInputStream(new ByteArrayInputStream(stream.toByteArray()))){
+            ZipEntry e;
+            while((e=zip.getNextEntry())!=null){
+                ByteArrayOutputStream bytes=new ByteArrayOutputStream();int n;
+                while((n=zip.read())!=-1)bytes.write(n);
+                out.put(e.getName(),new String(bytes.toByteArray(),UTF_8));
+            }
+        }
+        return out;
+    }
+    @Test public void logsAreOrderedFilteredAnonymousAndClearable()throws Exception{
+        File folder=Files.createTempDirectory("pf-log").toFile();
+        Diagnostics log=new Diagnostics(folder,true,false);
+        long yesterday=System.currentTimeMillis()-2*Diagnostics.DAY;
+        Files.write(new File(folder,yesterday+"-0.jsonl").toPath(),
+                (obj("at",yesterday,"category","phone","event","oldEntry","side","phone")+"\n").getBytes(UTF_8));
+        log.phone("phone","resume");Thread.sleep(5);
+        log.event("ns","ns2","join");
+        log.phone("phone","markProblem");
+        log.remote("secret",obj("event","wait","trace","scroll38","ms",123,"path","/secret","code","secret","ip","10.0.0.3"));
+        log.remote("secret",obj("event","secret","trace","secret"));
+        log.remote("secret",obj("event","buffer","bytes",58,"trace","secret"));
+        log.remote("secret",obj("event","frame","ms",120));
+        log.failure("coverError",new IOException("secret.jpg"));
+        Map<String,String> all=archive(log,0,0);
+        assertEquals(10,all.size());
+        assertTrue(all.get("performance.jsonl").contains("scroll38"));
+        assertFalse(all.get("performance.jsonl").contains("frame"));
+        assertTrue(all.get("summary.txt").contains("123 ms"));
+        assertTrue(all.get("phone.jsonl").contains("oldEntry"));
+        assertFalse(all.toString().contains("secret"));assertFalse(all.toString().contains("10.0.0.3"));
+        assertFalse(archive(log,1,0).get("phone.jsonl").contains("oldEntry"));
+        assertFalse(archive(log,2,0).get("phone.jsonl").contains("resume"));
+        assertTrue(archive(log,0,1).get("ns2.jsonl").isEmpty());
+        assertTrue(archive(log,0,2).get("phone.jsonl").isEmpty());
+        assertEquals(1,log.stats().sessions);
+        log.enabled=false;log.clear();log.phone("phone","disabled");
+        assertEquals(0,log.stats().bytes);
+    }
+    @Test public void loggingPickerKeepsSourceAndRangeAcrossCancellation()throws Exception{
+        try(org.robolectric.android.controller.ActivityController<MainActivity> c=Robolectric.buildActivity(MainActivity.class).setup()){
+            MainActivity a=c.get();Studio ui=a.studio;
+            ImportTest.await(()->ui.ready&&!ui.loading);
+            ui.tab("settings");
+            ((android.view.View)ImportTest.find(ui.content,"日志导出").getParent()).performClick();
+            assertEquals("logs",ui.page);
+            assertEquals(0,ui.options.getInt("logScope",0));
+            String[] labels={"导出双端日志","仅导出手机日志","仅导出 NS2 日志"};
+            for(int range=0;range<3;range++){
+                ui.options.edit().putInt("logScope",range).apply();ui.redraw();
+                for(int device=0;device<3;device++){
+                    android.view.View button=(android.view.View)ImportTest.find(ui.content,labels[device]).getParent();
+                    assertTrue(button.performClick());
+                    org.robolectric.shadows.ShadowActivity.IntentForResult selection=shadowOf(a).getNextStartedActivityForResult();
+                    assertEquals(android.content.Intent.ACTION_OPEN_DOCUMENT_TREE,selection.intent.getAction());
+                    assertEquals(40+range*3+device,selection.requestCode);
+                    a.onActivityResult(selection.requestCode,Activity.RESULT_CANCELED,null);
+                    assertEquals("logs",ui.page);
+                }
+            }
+            ui.options.edit().remove("logScope").apply();
+        }
+    }
+    @Test public void phoneLogAgeAndSizeLimits()throws Exception{
+        File folder=Files.createTempDirectory("pf-log").toFile();
+        Diagnostics log=new Diagnostics(folder,true,true);
+        File old=new File(folder,(System.currentTimeMillis()-8*Diagnostics.DAY)+"-0.jsonl");
+        Files.write(old.toPath(),new byte[]{10});
+        File large=new File(folder,(System.currentTimeMillis()-500)+"-0.jsonl");
+        try(RandomAccessFile f=new RandomAccessFile(large,"rw")){f.setLength(Diagnostics.LIMIT);}
+        log.phone("phone","create");
+        assertTrue(log.stats().bytes<1024);
+        assertFalse(old.exists());assertFalse(large.exists());
+    }
+}

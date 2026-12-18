@@ -10,6 +10,7 @@ import static java.nio.charset.StandardCharsets.UTF_8;
 /** Local input mapping and JSON helpers. */
 final class Records {
     final File dir;
+    Diagnostics log=Diagnostics.OFF;
     volatile String failure="";
     Records(File dir){this.dir=dir;dir.mkdirs();}
     static JSONObject obj(Object... kv){

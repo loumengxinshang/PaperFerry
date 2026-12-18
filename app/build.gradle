@@ -7,8 +7,8 @@ android {
         applicationId 'lab.ns2.browser'
         minSdk 26
         targetSdk 35
-        versionCode 15
-        versionName '1.5.0'
+        versionCode 18
+        versionName '1.5.1'
     }
     // Omit the randomized Gradle dependency metadata from reproducible APKs.
     dependenciesInfo {
@@ -48,7 +48,7 @@ tasks.register('smokeJvm', JavaExec) {
     dependsOn { unit.get().classpath }
     classpath = files(provider { unit.get().classpath })
     mainClass = 'org.junit.runner.JUnitCore'
-    args 'lab.ns2.PublicReaderTest', 'lab.ns2.ImportTest'
+    args 'lab.ns2.PublicReaderTest', 'lab.ns2.ImportTest', 'lab.ns2.Reader151Test'
     jvmArgs '-Djava.awt.headless=true', '-Dstdout.encoding=UTF-8', '--add-opens=java.base/java.io=ALL-UNNAMED'
     maxHeapSize = '1536m'
     workingDir = projectDir

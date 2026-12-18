@@ -18,7 +18,12 @@ public final class LabService extends Service {
     volatile boolean stopping;
     private static Records records;
     static synchronized Records records(Context c){
-        if(records==null)records=new Records(c.getFilesDir());
+        if(records==null){
+            records=new Records(c.getFilesDir());
+            android.content.SharedPreferences p=c.getSharedPreferences("lab",0);
+            records.log=new Diagnostics(new java.io.File(c.getNoBackupFilesDir(),"diagnostics"),
+                    p.getBoolean("logging",true),p.getBoolean("logDetails",false));
+        }
         return records;
     }
     static String error(Context context,String phase,int port,Exception failure){

@@ -1,6 +1,6 @@
 [CmdletBinding()]
 param(
-    [string]$Apk='dist/PaperFerry-v1.5.0.apk',
+    [string]$Apk='dist/PaperFerry-v1.5.1.apk',
     [string]$BuildTools,
     [switch]$SkipSidecar
 )
@@ -24,7 +24,7 @@ $manifest=& $aapt dump badging $leaf
 if ($LASTEXITCODE) { throw 'aapt failed.' }
 if ($manifest -match 'application-debuggable') { throw 'Public package is debuggable.' }
 foreach ($required in @(
-    "package: name='lab.ns2.browser' versionCode='15' versionName='1.5.0'",
+    "package: name='lab.ns2.browser' versionCode='18' versionName='1.5.1'",
     "sdkVersion:'26'",
     "targetSdkVersion:'35'",
     "application-label:'PaperFerry'",
@@ -42,7 +42,7 @@ $actual=@($declared | ForEach-Object {
 $wanted=@('INTERNET','ACCESS_NETWORK_STATE','WAKE_LOCK','FOREGROUND_SERVICE',
     'FOREGROUND_SERVICE_SPECIAL_USE','POST_NOTIFICATIONS') | ForEach-Object { "android.permission.$_" }
 if ($actual.Count -ne $wanted.Count -or (Compare-Object -ReferenceObject $wanted -DifferenceObject $actual -CaseSensitive)) {
-    throw 'APK permissions do not match the reviewed 1.5.0 manifest.'
+    throw 'APK permissions do not match the reviewed 1.5.1 manifest.'
 }
 Write-Output "PASS APK permissions $($actual -join ', ')"
 $cert=& $signer verify --verbose --print-certs $leaf

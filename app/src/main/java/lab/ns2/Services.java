@@ -141,7 +141,7 @@ final class Services extends Ui {
         space(top,0,9);pair(top,"重新启动",this::restart,"遥控 NS2",()->host.go("remote"));
         details=note(top,"");
         LinearLayout connection=tile(host.content);
-        setting(connection,"首次连接指南","热点与认证",()->host.go("guide"));
+        setting(connection,"连接指南与常见问题","热点与认证",()->host.go("guide"));
         setting(connection,"个人热点","系统设置",this::hotspot);
         setting(connection,"热点网关",options.getString("proxyIp","手动选择"),()->chooseIp(null));
         setting(connection,"运行自检","检查本机监听",this::check);
@@ -197,7 +197,7 @@ final class Services extends Ui {
         toast("请在系统设置里打开个人热点");
     }
     void guide(){
-        host.top("首次连接指南");
+        host.top("连接指南与常见问题");
         String[] titles={"打开个人热点","启动阅读服务","连接主机","进入书架"};
         String[] steps={"在手机开启个人热点，设置密码。让 NS2 连接，记下连接详情中的网关 IPv4。",
             "在服务页核对热点网关，启动网页服务和受限认证代理。网页默认 8080，代理默认 8888。",
@@ -209,7 +209,20 @@ final class Services extends Ui {
             space(row,15,0);LinearLayout desc=group(row,false,0);flex(desc);
             label(desc,(i+1)+"   "+titles[i],17,fg,true);note(desc,steps[i]);
         }
-        note(host.content,"结束时请停止服务、关闭代理并恢复原网络配置。系统登录窗口自然退出或锁屏后，可能需要再次连接。");
+        note(host.content,"读完后请停止服务，关闭临时代理并恢复原网络设置。");
+        heading(host.content,"常见问题");
+        LinearLayout entry=tile(host.content);
+        label(entry,"刚打开就提示「无法使用该功能」",16,fg,true);
+        note(entry,"1　记下纸渡代理设置。用 NS2 连接能正常上网的 Wi-Fi，确保该网络未使用纸渡代理。");
+        note(entry,"2　打开 Nintendo eShop，等商店页面加载后退出。");
+        note(entry,"3　确认手机阅读服务已启动。让 NS2 连回手机热点，按「服务」页恢复代理地址和端口，保存并重新连接。");
+        note(entry,"有用户通过以上步骤恢复了连接。日常阅读无需打开 eShop。");
+        LinearLayout help=tile(host.content);
+        label(help,"没有登录提示",16,fg,true);
+        note(help,"在「服务」页点「运行自检」。核对代理是否启动、网关是否变化。主机要填代理端口，默认 8888。");
+        label(help,"阅读约 20 分钟后窗口关闭",16,fg,true);
+        note(help,"保持热点和手机服务开启，重新连接热点并打开登录窗口。未自动续读时，在书架点「继续阅读」。");
+        setting(help,"手机锁屏后断连","后台与锁屏",this::powerHelp);
         action(host.content,"返回服务",true,()->host.tab("service"));
     }
     void check(){

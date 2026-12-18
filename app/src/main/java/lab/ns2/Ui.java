@@ -201,6 +201,7 @@ class Ui {
         box.setLayoutParams(new LinearLayout.LayoutParams(dp(44),dp(44)));
         box.setContentDescription(name);icon(box,key,23,fg);click(box,action);return box;
     }
+    CoverLoader coverLoader(){return store.artwork;}
     interface PaintColor{void apply(int color);}
     Art cover(LinearLayout l,String id,int page,String text,int w,int h,PaintColor sample){
         Art art=new Art(id,page,text,sample);
@@ -215,8 +216,11 @@ class Ui {
         final GradientDrawable placeholder;
         final Path roundClip=new Path();
         int clipW,clipH;
-        Future<?> work;
-        boolean failed;
+        Runnable unsubscribe;
+        final Runnable recheck=this::check;
+        int failures;
+        String unavailable="";
+        boolean retryPending;
         long token;
         Art(String id,int page,String text,PaintColor sample){
             super(a);
@@ -239,60 +243,92 @@ class Ui {
             }
             type.setColor(fg);type.setTextSize(dp(13));type.setTextAlign(Paint.Align.CENTER);
             int chars=Math.max(1,(getWidth()-dp(8))/Math.max(1,dp(14)));
+            if(!unavailable.isEmpty()){
+                type.setTextSize(Math.min(dp(12),getWidth()/(float)(unavailable.length()+1)));
+                c.drawText(unavailable,getWidth()/2f,getHeight()/2f,type);return;
+            }
             for(int i=0;i<Math.min(3,(title.length()+chars-1)/chars);i++)
                 c.drawText(title.substring(i*chars,Math.min(title.length(),(i+1)*chars)),getWidth()/2f,getHeight()*.42f+dp(19)*i,type);
         }
         @Override protected void onAttachedToWindow(){
-            super.onAttachedToWindow();getViewTreeObserver().addOnScrollChangedListener(this);post(this::check);
+            super.onAttachedToWindow();getViewTreeObserver().addOnScrollChangedListener(this);wake();
         }
         @Override protected void onDetachedFromWindow(){
             if(getViewTreeObserver().isAlive())getViewTreeObserver().removeOnScrollChangedListener(this);
             release();super.onDetachedFromWindow();
         }
+        @Override protected void onLayout(boolean changed,int l,int t,int r,int b){
+            super.onLayout(changed,l,t,r,b);
+            if(changed&&getDrawable()==null&&!retryPending)check();
+        }
         @Override public void onScrollChanged(){check();}
+        @Override public void onVisibilityAggregated(boolean visible){
+            super.onVisibilityAggregated(visible);
+            if(visible)wake();
+        }
         @Override protected void onWindowVisibilityChanged(int visibility){
             super.onWindowVisibilityChanged(visibility);
-            if(visibility!=View.VISIBLE)release();else post(this::check);
+            // Keep the visible cards through ordinary app switches. Detached and
+            // scrolled-away cards still relinquish their images.
+            if(visibility==View.VISIBLE)wake();else cancelRequest();
+        }
+        void wake(){
+            if(getDrawable()!=null){animate().cancel();setAlpha(1);invalidate();return;}
+            if(unsubscribe!=null)return;
+            removeCallbacks(recheck);removeCallbacks(recheckLater);retryPending=false;failures=0;unavailable="";
+            post(recheck);
+        }
+        void cancelRequest(){
+            token++;removeCallbacks(recheck);removeCallbacks(recheckLater);retryPending=false;
+            if(unsubscribe!=null){unsubscribe.run();unsubscribe=null;}
         }
         void release(){
-            token++;
-            if(work!=null){work.cancel(true);store.covers.remove((Runnable)work);work=null;}
+            cancelRequest();
+            if(getDrawable()!=null)store.log.detail("cache","coverRelease");
             setImageDrawable(null);animate().cancel();setAlpha(1);clipW=clipH=0;
             setBackground(placeholder);
         }
+        boolean visibleNow(){
+            return live()&&isAttachedToWindow()&&getWindowVisibility()==View.VISIBLE&&isShown()
+                    &&getWidth()>0&&getHeight()>0&&getGlobalVisibleRect(visible);
+        }
+        void retry(boolean busy){
+            store.log.phone("cache","coverRetry","busy",busy,"attempt",failures+1);
+            if(!busy&&++failures>3){unavailable="封面读取失败";invalidate();return;}
+            retryPending=true;
+            postDelayed(recheckLater,busy?240:250L<<(failures-1));
+        }
+        final Runnable recheckLater=()->{retryPending=false;check();};
+        void showPicture(CoverLoader.Picture picture,boolean fade){
+            store.log.detail("cache","coverShow");
+            failures=0;unavailable="";setBackground(null);setImageBitmap(picture.bitmap);
+            if(fade&&motion){setAlpha(.35f);animate().alpha(1).setDuration(170).start();}
+            if(sample!=null&&dynamic)sample.apply(picture.color);
+        }
         void check(){
-            if(!live()||!isAttachedToWindow()||getWindowVisibility()!=View.VISIBLE||!isShown()||!getGlobalVisibleRect(visible)){
-                if(work!=null||getDrawable()!=null)release();return;
+            if(getWindowVisibility()!=View.VISIBLE&&isAttachedToWindow())return;
+            if(!visibleNow()){
+                if(unsubscribe!=null||getDrawable()!=null||retryPending)release();
+                return;
             }
-            if(getDrawable()!=null||work!=null||failed||volume.isEmpty()||store.library==null)return;
+            if(getDrawable()!=null||unsubscribe!=null||retryPending||!unavailable.isEmpty()||volume.isEmpty()||store.library==null)return;
             Catalog.Volume v=store.library.index.volumes.get(volume);
-            if(v==null||v.edition.book.novel||!v.available())return;
-            long request=++token;int edge=limit(Math.max(getWidth(),getHeight()),160,850);
-            try{work=store.covers.submit(()->{
-                try{
-                    Bitmap bitmap=store.renderer.bitmap(v,new Render(page,edge,0,0,0,0,1));
-                    int color=0;
-                    if(sample!=null&&dynamic){
-                        long r=0,g=0,b=0;
-                        for(int i=1;i<=6;i++)for(int j=1;j<=6;j++){
-                            int rgb=bitmap.getPixel(bitmap.getWidth()*i/7,bitmap.getHeight()*j/7);
-                            r+=Color.red(rgb);g+=Color.green(rgb);b+=Color.blue(rgb);
-                        }
-                        color=Color.rgb((int)r/36,(int)g/36,(int)b/36);
-                    }
-                    int picked=color;
-                    ui.post(()->{
-                        if(request!=token||!isAttachedToWindow()||!getGlobalVisibleRect(visible)){
-                            bitmap.recycle();if(request==token)work=null;return;
-                        }
-                        work=null;setBackground(null);setImageBitmap(bitmap);
-                        if(motion){setAlpha(.35f);animate().alpha(1).setDuration(170).start();}
-                        if(sample!=null&&dynamic)sample.apply(picked);
-                    });
-                }catch(Exception failedRead){
-                    ui.post(()->{if(request==token){work=null;failed=true;}});
-                }
-            });}catch(RejectedExecutionException busy){postDelayed(this::check,240);}
+            if(v!=null&&v.edition.book.novel)return;
+            if(v==null||!v.available()){unavailable="请检查来源";invalidate();return;}
+            int edge=limit((Math.max(getWidth(),getHeight())+63)/64*64,160,850);
+            CoverLoader.Picture cached=coverLoader().get(CoverLoader.key(v,page,edge));
+            if(cached!=null){store.log.detail("cache","coverMemoryHit");showPicture(cached,false);return;}
+            long request=++token;
+            try{
+                store.log.detail("cache","coverRequest","edge",edge);
+                unsubscribe=coverLoader().request(v,page,edge,picture->{
+                    if(request!=token)return;
+                    unsubscribe=null;
+                    if(!visibleNow())return;
+                    if(store.library.index.volumes.get(volume)!=v){wake();return;}
+                    if(picture==null)retry(false);else showPicture(picture,true);
+                });
+            }catch(RejectedExecutionException busy){retry(true);}
         }
     }
 }

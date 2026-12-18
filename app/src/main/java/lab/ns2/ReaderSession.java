@@ -188,7 +188,7 @@ final class ReaderSession {
         if(count==2&&!strip)pages.put(obj("page",first+1));
         boolean end=strip?input.optBoolean("end"):first+count-1==input.optInt("total");
         JSONObject plan=obj("book",book,"edition",edition,"vol",v.id,"page",page,"total",input.optInt("total"),
-                "stamp",v.stamp,"strip",strip,"pages",pages,"image",image,"y",y,"end",end,"seq",seq);
+                "stamp",v.stamp,"strip",strip,"continuous",Reading.continuous(v,prefs),"pages",pages,"image",image,"y",y,"end",end,"seq",seq);
         synchronized(this){
             require(!closed&&operation==seq,"恢复请求已过期");
             synchronized(library){
@@ -237,9 +237,20 @@ final class ReaderSession {
         }
         JSONObject point=obj("seq",ticket,"book",v.edition.book.id,"edition",v.edition.id,"vol",v.id,
                 "page",page,"y",offset,"total",total,"end",end,"strip",plan.optBoolean("strip"),"stamp",v.stamp,
-                "image",v.pdf?"":v.entry(page).id,"pair",array(plan,"pages").length()>1);
+                "continuous",plan.optBoolean("continuous"),"image",v.pdf?"":v.entry(page).id,"pair",array(plan,"pages").length()>1);
         JSONObject result;
-        if(input.optBoolean("refresh")&&(same&&frame.optString("vol").equals(v.id)||device.equals("phone")&&!frame.has("vol"))){
+        if(input.optBoolean("follow")){
+            // The phone and the console may frame the same page differently.
+            // Following an observed revision is read-only even if a strip was clamped.
+            put(point,"screen",ticket);
+            synchronized(library){
+                String book=v.edition.book.id;
+                JSONObject last=library.last(book);
+                if(base!=library.revision(book)||!v.id.equals(last.optString("vol")))
+                    result=put(library.observed(book),"conflict",true);
+                else result=obj("saved",true,"unchanged",true,"rev",base,"position",last);
+            }
+        }else if(input.optBoolean("refresh")&&(same&&frame.optString("vol").equals(v.id)||device.equals("phone")&&!frame.has("vol"))){
             put(point,"screen",frame.optLong("screen",frame.optLong("seq",ticket)));
             result=obj("refresh",true,"rev",base);
         }else{
@@ -247,6 +258,9 @@ final class ReaderSession {
             result=library.commit(id,device,order,base,point);
             if(result.optBoolean("saved")){stored=order;base=result.optLong("rev");}
         }
+        if(library.log.enabled)library.log.event(device,"sync","display","client",library.log.alias(id),
+            "op",ticket,"follow",input.optBoolean("follow"),"duplicate",result.optBoolean("unchanged"),
+            "conflict",result.optBoolean("conflict"),"saved",result.optBoolean("saved"));
         shown=order;frame=point;
         receipt=put(result,"frame",point);
         return receipt;
@@ -256,6 +270,10 @@ final class ReaderSession {
         if(book.isEmpty()||closed||library.revision(book)==base)return null;
         JSONObject last=library.last(book);
         if(last.optString("writer").equals(id))return null;
+        if(Library.samePlace(last,frame)&&frame.optString("edition").equals(last.optString("edition"))){
+            library.log.event(device,"sync","samePlace");
+            base=last.optLong("rev",base);return null;
+        }
         return library.observed(book);
     }
     synchronized boolean mark()throws IOException{

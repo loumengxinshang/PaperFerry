@@ -39,13 +39,13 @@ final class ReaderHub implements Closeable {
         if(c.identity.isEmpty()||!result.optBoolean("saved"))return;
         JSONObject pos=result.optJSONObject("position");
         if(library.prefs("ns","").optInt("resume")!=0){receipts.clear();return;}
-        if(pos!=null&&c.reader.id.equals(pos.optString("writer")))
+        if(pos!=null&&pos.optString("vol").equals(c.reader.frame.optString("vol")))
             bounded(receipts,c.identity,obj("rev",pos.optLong("rev"),"vol",pos.optString("vol"),
-                    "writer",c.reader.id,"stamp",result.optJSONObject("frame").optString("stamp"),"at",now(),"epoch",library.resumeEpoch));
+                    "writer",pos.optString("writer"),"session",c.reader.id,"stamp",result.optJSONObject("frame").optString("stamp"),"at",now(),"epoch",library.resumeEpoch));
     }
     private synchronized void restoreIdentity(Client c,String previous){
         for(Map.Entry<String,JSONObject> receipt:receipts.entrySet()){
-            if(!previous.isEmpty()&&previous.equals(receipt.getValue().optString("writer"))&&
+            if(!previous.isEmpty()&&previous.equals(receipt.getValue().optString("session"))&&
                     c.reader.frame.optString("vol").equals(receipt.getValue().optString("vol"))){
                 c.identity=receipt.getKey();return;
             }
@@ -53,7 +53,9 @@ final class ReaderHub implements Closeable {
     }
     private synchronized void forget(Client c){receipts.remove(c.identity);}
 
-    ReaderHub(Library library){this.library=library;}
+    final PhoneBands bands;
+    ReaderHub(Library library){this(library,new Semaphore(2,true));}
+    ReaderHub(Library library,Semaphore renders){this.library=library;bands=new PhoneBands(library,renders);}
     long now(){return clock.getAsLong();}
     static final class Client {
         final ReaderSession reader;
@@ -61,22 +63,24 @@ final class ReaderHub implements Closeable {
         String identity="";
         volatile long touched;
         volatile long lastPoll;
-        final long doc;
+        final long doc,joined;
+        boolean disconnected;
         volatile boolean visible=true,busy,dialog;
         volatile String scene="home",panel="";
         volatile int zoom=100,pan;
         Command command;
         Client(Library library,String ip,long time,long doc){
-            this.ip=ip;touched=time;this.doc=doc;reader=new ReaderSession(library,"ns");
+            this.ip=ip;touched=time;joined=time;this.doc=doc;reader=new ReaderSession(library,"ns");
         }
         boolean ready(long t){return lastPoll>0&&visible&&!reader.closed&&t-touched<LIVE;}
+        int minimumZoom(){return reader.frame.optBoolean("continuous")?50:100;}
         void status(JSONObject data){
             busy=data.optBoolean("busy");dialog=data.optBoolean("dialog");
             String view=data.optString("scene");
             if(view.matches("home|detail|read|menu"))scene=view;
             String name=data.optString("panel");
             panel=name.matches("directory|marks|settings|tools|crop")?name:"";
-            zoom=limit(data.optInt("zoom",100),100,400);pan=limit(data.optInt("pan"),0,15);
+            zoom=limit(data.optInt("zoom",100),minimumZoom(),400);pan=limit(data.optInt("pan"),0,15);
         }
         boolean possible(String action){
             if(!reader.frame.has("vol")||busy||dialog)return false;
@@ -87,7 +91,7 @@ final class ReaderHub implements Closeable {
                 case "down":return (pan&2)!=0;
                 case "left":return (pan&4)!=0;
                 case "right":return (pan&8)!=0;
-                case "smaller":return zoom>100;
+                case "smaller":return zoom>minimumZoom();
                 case "larger":return zoom<400;
                 case "jump":return reader.frame.optInt("total")>1;
                 default:return true;
@@ -131,15 +135,19 @@ final class ReaderHub implements Closeable {
                 if(!c.ready(t))cmd.finish("lost","");
                 else if(t>=cmd.deadline)cmd.finish("timeout","");
             }
-            if(t-c.touched>GRACE){c.reader.close();it.remove();}
+            if(t-c.touched>LIVE&&!c.disconnected){
+                c.disconnected=true;library.log.event("ns","ns2","timeout","client",library.log.alias(c.reader.id),"duration",c.touched-c.joined);
+            }
+            if(t-c.touched>GRACE){bands.drop(c.reader.id);c.reader.close();it.remove();}
         }
     }
     synchronized void retire(Client c){
         if(c.command!=null&&c.command.pending())c.command.finish("lost","");
-        c.reader.close();clients.remove(c.reader.id);
+        library.log.event("ns","ns2","leave","client",library.log.alias(c.reader.id),"duration",now()-c.joined);
+        bands.drop(c.reader.id);c.reader.close();clients.remove(c.reader.id);
     }
     public synchronized void close(){
-        closed=true;
+        closed=true;bands.close();
         for(Client c:new ArrayList<>(clients.values()))retire(c);
     }
     synchronized List<Client> targets(){
@@ -200,6 +208,7 @@ final class ReaderHub implements Closeable {
         JSONObject payload=obj("vol",vol,"page",page,"y",y,"screen",f.optLong("screen"),"scene",c.scene);
         if(targets().size()>1)select(target);
         c.command=new Command(++serial,action,payload,now());
+        library.log.phone("sync","send","command",serial,"action",action);
         return c.command;
     }
     String label(Client c){
@@ -219,7 +228,8 @@ final class ReaderHub implements Closeable {
         require(clients.size()<12,"会话较多，请稍后重新连接");
         Client c=new Client(library,ip,now(),run);clients.put(c.reader.id,c);
         lastActivity=System.currentTimeMillis();
-        JSONObject out=obj("id",c.reader.id);
+        JSONObject out=obj("id",c.reader.id,"logging",library.log.mode(),"ahead",library.aheadMode>0);
+        library.log.event("ns","ns2","join","client",library.log.alias(c.reader.id));
         String agent=landings.remove(ip+"|"+run),shape=input.optString("shape");
         if(agent!=null&&shape.length()<=128&&shape.matches("[^|]+[|][1-9][0-9]{1,4}[|][1-9][0-9]{1,4}[|][0-9.]+[|][^|]+")){
             c.identity=Catalog.key(ip+"|"+agent+"|"+shape);
@@ -248,10 +258,21 @@ final class ReaderHub implements Closeable {
     private synchronized JSONObject poll(Client c,JSONObject data,JSONObject other){
         long seq=data.optLong("poll");
         if(seq<=c.lastPoll)return obj("stale",true);
+        if(c.disconnected||data.optBoolean("resync"))library.log.event("ns","ns2","reconnect","client",library.log.alias(c.reader.id));
+        c.disconnected=false;
         c.lastPoll=seq;c.visible=data.optBoolean("visible",true);
         c.touched=now();c.status(data);
         String scene=c.scene;
+        library.heartbeat(c.reader.id,"ns",c.reader.frame.optString("book"),
+                c.visible&&scene.equals("read")&&!c.dialog&&!data.optBoolean("resync"),
+                Math.max(0,data.optLong("inactive")),System.currentTimeMillis());
         JSONObject out=obj("generation",library.generation,"preferenceVersion",library.preferenceVersion);
+        if(c.visible&&scene.equals("read")&&!c.dialog)
+            bands.update(c.reader.id,c.reader.frame,data.optJSONObject("viewport"));
+        else bands.drop(c.reader.id);
+        put(out,"logging",library.log.mode());
+        put(out,"ahead",library.aheadMode>0);
+        if(data.optBoolean("diagnose"))put(out,"performance",bands.diagnostics());
         if(other!=null)put(out,"conflict",other);
         Command cmd=c.command;
         if(cmd!=null&&cmd.pending()){
@@ -288,6 +309,7 @@ final class ReaderHub implements Closeable {
         if(!result.equals("confirm")&&!result.equals("running")){
             c.status(input);
         }
+        library.log.event("ns","sync","ack","result",result,"command",cmd.id);
         cmd.finish(result,reason);
         return obj("ok",true);
     }
@@ -297,11 +319,22 @@ final class ReaderHub implements Closeable {
         Client c=get(ip,input.optString("id"));
         ReaderSession reader=c.reader;
         switch(op){
+            case "diagnostic":library.log.remote(reader.id,input);return obj("ok",true);
             case "poll":return poll(c,input,reader.conflict());
             case "ack":return ack(c,input);
+            case "time":{
+                java.time.LocalDate today=java.time.LocalDate.now();
+                JSONObject summary=library.time.summary("",today).json();
+                if(reader.frame.has("book"))put(summary,"current",library.time.summary(reader.frame.optString("book"),today).total);
+                return summary;
+            }
+            case "viewport":
+                if(c.visible&&!c.dialog&&c.scene.equals("read"))bands.update(reader.id,reader.frame,input.optJSONObject("viewport"));
+                return obj("ok",true);
             case "leave":retire(c);return obj("ok",true);
             case "home":
-                reader.home(input.optLong("seq"));forget(c);c.scene="home";return obj("ok",true);
+                reader.home(input.optLong("seq"));bands.drop(reader.id);
+                library.heartbeat(reader.id,"ns","",false,0,System.currentTimeMillis());forget(c);c.scene="home";return obj("ok",true);
             case "plan":return reader.plan(input);
             case "applyView":return reader.applyView(input);
             case "dimensions":return reader.dimensions(input);
@@ -313,7 +346,13 @@ final class ReaderHub implements Closeable {
                 return result;
             }
             case "display":{
+                String previous=reader.frame.optString("vol");
                 JSONObject result=reader.display(input);confirmed(c,result);
+                if(!previous.equals(reader.frame.optString("vol"))){
+                    bands.drop(reader.id);
+                    library.heartbeat(reader.id,"ns",reader.frame.optString("book"),c.visible,0,System.currentTimeMillis());
+                }
+                bands.update(reader.id,reader.frame,input.optJSONObject("viewport"));
                 c.scene="read";c.busy=false;c.dialog=false;lastReading=label(c);lastReadTime=System.currentTimeMillis();
                 return result;
             }

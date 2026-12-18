@@ -93,7 +93,7 @@ S.touchReport=(function(){
             status(R.strip&&R.strip.loading?'等待图带':d.pixels?'已有画面移动':'画面未动');
             if(R.strip){
                 var l=R.strip;
-                d.cost='就绪 '+l.reserve.length+' 带'+(l.warming?' · 准备中':'')+
+                d.cost='可见 '+l.tiles.length+' 带'+
                     (l.gapPx?' · 占位 '+l.gapPx+' px':'')+(l.loading&&l.loading.reused?' · 复用中':'');
             }
         },
@@ -133,6 +133,8 @@ S.linkHint=function(online){
 };
 function item(){return R.current&&S.volumes[R.current.vol];}
 function prefs(){return R.current?R.current.prefs:S.prefs;}
+// Once decoding completes, drop the request closure and its batch references.
+function cancelDecoded(){S.release(this);}
 function imagePage(v,p,edge,trace,from,to,ok,err,row,left,right){
     var img=new Image(),finished=false;
     row.requestMs=now()-row.start;
@@ -141,15 +143,20 @@ function imagePage(v,p,edge,trace,from,to,ok,err,row,left,right){
         row.loadMs=now()-row.start;
         function complete(){
             if(finished)return;finished=true;img.onload=img.onerror=null;
-            row.decodeMs=now()-row.start;ok(img);
+            row.decodeMs=now()-row.start;
+            if(S.diagnose)S.lastRaster={load:row.loadMs-row.requestMs,decode:row.decodeMs-row.loadMs};
+            img._trace=trace;img.cancel=cancelDecoded;
+            S.report('raster',{trace:trace,load:Math.round(row.loadMs-row.requestMs),decode:Math.round(row.decodeMs-row.loadMs),
+                width:img.naturalWidth,height:img.naturalHeight});
+            ok(img);
         }
-        function reject(){if(!finished){finished=true;err('decode','图像解码失败');}}
+        function reject(){if(!finished){finished=true;S.report('decodeError',{trace:trace});err('decode','图像解码失败');}}
         try{
             if(typeof img.decode==='function'){row.decode=true;img.decode().then(complete,reject);}
             else{row.decode=false;if(img.naturalWidth&&img.naturalHeight)complete();else reject();}
         }catch(e){reject();}
     };
-    img.onerror=function(){if(!finished){finished=true;err('load','图像加载失败');}};
+    img.onerror=function(){if(!finished){finished=true;S.report('loadError',{trace:trace});err('load','图像加载失败');}};
     img.cancel=function(){finished=true;S.release(img);};
     img.src=S.leaf(v,p,edge,trace,from,to,left,right);return img;
 }
@@ -330,7 +337,7 @@ function open(request){
             if(R.strip&&R.current.book===plan.book&&
                     (strip.continuous&&R.strip.continuous||(request.refresh||request.why==='jump'||request.why==='return')&&R.current.vol===plan.vol&&strip.continuous===R.strip.continuous)){
                 strip.targetZoom=strip.zoom=R.strip.zoom;strip.reflow(strip.zoom);
-                strip.targetX=-strip.area.w*(strip.zoom-1)/2;
+                strip.targetX=-strip.panLimit(strip.zoom);
                 strip.target=Math.min(strip.max(),strip.points[plan.page-1]+strip.heights[plan.page-1]*plan.y);
                 if(request.refresh&&R.current.vol===plan.vol&&R.strip.continuous===strip.continuous){
                     var anchor=R.strip.page(R.strip.top)-1;
@@ -340,10 +347,10 @@ function open(request){
             }
             if(request.trial){
                 var snapshot=request.trial,loc=snapshot.line;
-                strip.targetZoom=strip.zoom=snapshot.zoom;
+                strip.targetZoom=strip.zoom=Math.max(strip.continuous ? .5 : 1,snapshot.zoom);
                 if(loc&&loc.auto&&strip.auto)strip.auto=S.extend({},loc.auto);
                 strip.reflow(strip.zoom);
-                var bound=strip.area.w*(strip.zoom-1)/2;
+                var bound=strip.panLimit(strip.zoom);
                 strip.targetX=clamp(loc?loc.x:-bound,-bound,bound);
                 strip.top=strip.target=clamp(loc?strip.points[loc.index]+loc.portion*strip.heights[loc.index]:
                     strip.points[plan.page-1],0,strip.max());
@@ -463,15 +470,16 @@ function finish(op,node){
             var rel=refreshed&&prior.prefs.rotation!==op.plan.prefs.rotation?relativePosition():null;
             S.arrange(op.plan.prefs);
             if(old)surface.replaceChild(node,old);else surface.appendChild(node);
-            if(R.strip)R.strip.update();
+            if(R.strip){R.strip.update();R.strip.previousTop=R.strip.top;}
             else if(op.req.trial){
                 var saved=op.req.trial;
-                R.zoom=saved.zoom;R.x=saved.x;R.y=saved.y;
+                R.zoom=Math.max(1,saved.zoom);R.x=saved.x;R.y=saved.y;
                 transform(!!saved.line,op.req.restore?null:saved.rel);
             }else transform(!refreshed||fitMode(prior.prefs)!==fitMode(op.plan.prefs),rel);
             S.paintPaper();
+            if(!prior||prior.vol!==R.current.vol)S.lastInput=now();
             S.reading=true;S.busy=false;paper.hidden=false;
-            stopFlight(false);$('shell').hidden=true;S.covers();
+            stopFlight(false);$('shell').hidden=true;S.dropCovers();
             dispose(old);number();S.configInput();
             if(op.req.settings)op.req.settings(true);
             if(op.req.trial)return;
@@ -504,7 +512,9 @@ function commit(op,refresh,accept){
     if(S.rebinding||S.blocked)return;
     var p=R.current;
     var data={seq:p.seq,order:++R.order,page:p.page,y:p.y||0,end:p.end,refresh:!!refresh,trace:op&&op.trace||'position'};
+    if(R.strip)data.viewport=R.strip.viewport();
     if(accept!==undefined)data.accept=accept;
+    if(op&&/^(sync|reentry)$/.test(op.req.why))data.follow=true;
     var task={op:op,data:data,point:p};
     R.retrySave=null;
     if(op&&(op.req.why==='jump'||op.req.why==='return'))R.manualReceipt=task;
@@ -554,21 +564,28 @@ function retryPosition(){
 }
 function conflict(out){
     if(view){restoreView('另一端的进度已变化',true);return;}
-    if(!out||S.modal||R.conflict||!R.current||S.busy)return;
+    if(!out||!R.current||S.busy)return;
     var last=out.last||{},target=S.volumes[last.vol];
     if(last.book&&last.book!==R.current.book)return;
+    if(!out.conflict&&(out.rev<=R.current.base||out.rev===R.ignored))return;
+    if(R.conflict&&S.modal){
+        if(out.rev<=R.conflict.rev)return;
+        out.conflict=out.conflict||R.conflict.conflict;
+        S.closePopup();R.conflict=null;
+    }
+    if(S.modal)return;
     R.conflict=out;R.retrySave=null;R.returnPoint=R.manualReceipt=null;
     if(S.panel)closePanel();
     var location=target?(last.device==='phone'?'手机':'另一阅读页')+'已读至 '+target.edition.name+' · '+target.vol.caption+' · 第 '+last.page+' 页':'其他设备已更新此书的阅读记录';
-    function keep(){R.conflict=null;commit(null,false,out.rev);}
+    function ignore(){R.ignored=out.rev;R.conflict=null;R.unsent=false;}
     var choices=[];
     if(target)choices.push(['跳到新进度',function(){
         R.conflict=null;open({vol:last.vol,page:last.page,y:last.y,image:last.image,accept:out.rev,why:'sync'});
     }]);
-    choices.push(['留在当前页',keep]);
-    S.popup('发现新的阅读进度',location,choices,function(){R.conflict=null;});
+    choices.push(['忽略',ignore]);
+    if(out.conflict)choices.push(['用当前页覆盖',function(){R.conflict=null;commit(null,false,out.rev);}]);
+    S.popup(out.conflict?'两端都更改了进度':'发现新的阅读进度',location,choices,ignore);
 }
-
 function detach(){
     if(view&&R.current!==view.original)R.recoverView=view;
     abandonView();
@@ -625,7 +642,7 @@ function exit(toHome,command){
         }
         if(R.strip)R.strip.destroy();R.strip=null;
         vision.reset();if(S.endGestures)S.endGestures();
-        S.reading=false;R.current=null;R.returnPoint=R.manualReceipt=null;if(S.preferences)S.preferences.leaveReading();R.unsent=false;R.waiting=null;S.blocked=false;
+        S.reading=false;R.current=null;R.ignored=null;R.returnPoint=R.manualReceipt=null;if(S.preferences)S.preferences.leaveReading();R.unsent=false;R.waiting=null;S.blocked=false;
         R.zoom=1;R.x=R.y=R.mx=R.my=0;R.box=null;S.arrange({inset:S.prefs.inset});
         $('shell').hidden=false;
         if(toHome){S.detail=null;S.zone='books';S.index=0;}
@@ -682,7 +699,7 @@ function physical(dir,held){
 }
 function zoom(z,x,y){
     if(!R.current||R.temporary||S.rebinding||S.blocked||S.busy)return;
-    var level=clamp(z,1,4);
+    var level=clamp(z,R.strip&&R.strip.continuous ? .5 : 1,4);
     if(x===undefined){x=S.w/2;y=S.h/2;}
     if(R.strip){R.strip.scale(level,x,y);return;}
     R.x=(R.x+S.w/2-x)*level/R.zoom+x-S.w/2;
@@ -691,9 +708,10 @@ function zoom(z,x,y){
     if($('zoomValue'))$('zoomValue').textContent=Math.round(R.zoom*100)+'%';
 }
 function zoomStep(dir){
-    var levels=[1,1.25,1.5,2,2.5,3,4],i;
-    if(dir>0){for(i=0;i<levels.length;i++)if(levels[i]>R.zoom+.01){zoom(levels[i]);return;}}
-    else for(i=levels.length-1;i>=0;i--)if(levels[i]<R.zoom-.01){zoom(levels[i]);return;}
+    var current=R.strip?R.strip.targetZoom:R.zoom,levels=[1,1.25,1.5,2,2.5,3,4],i;
+    if(R.strip&&R.strip.continuous)levels=[.5,.6,.7,.8,.9].concat(levels);
+    if(dir>0){for(i=0;i<levels.length;i++)if(levels[i]>current+.01){zoom(levels[i]);return;}}
+    else for(i=levels.length-1;i>=0;i--)if(levels[i]<current-.01){zoom(levels[i]);return;}
 }
 function pan(dx,dy,live){
     if(!R.current||S.busy||S.rebinding||S.blocked)return;
@@ -705,7 +723,7 @@ function pan(dx,dy,live){
 }
 function resetZoom(){
     if(!R.current||R.temporary)return;
-    if(R.strip){R.strip.targetX=0;zoom(1,S.w/2,0);return;}
+    if(R.strip){R.strip.targetX=0;zoom(1,S.w/2,R.strip.continuous?S.h/2:0);return;}
     R.zoom=1;transform(true);vision.changed(true);
 }
 function redraw(sharp,command,settings){
@@ -750,8 +768,9 @@ function resize(){
 function Ribbon(plan){
     this.plan=plan;this.area=S.measure(plan.prefs);this.zoom=1;this.panX=0;this.points=[0];this.tiles=[];
     this.continuous=!!plan.continuous;
-    this.reserve=[];this.lead=0;this.gapPx=0;this.originShift=0;this.direction=1;this.lastTravel=this.fastUntil=this.coolUntil=this.zoomWait=0;
-    this.budget=(navigator.deviceMemory&&navigator.deviceMemory<=2?3:6)*1024*1024;
+    this.gapPx=0;this.originShift=0;
+    this.reserve=[];this.direction=1;this.coolUntil=0;
+    this.budget=4*1024*1024; // RGBA pixels including the one speculative request.
     this.margin=this.continuous&&plan.prefs.crop===2?crop(null,plan.prefs):[0,0,0,0];
     // Keep geometry only. Outer margins are estimated from the first visible
     // bands of each page. Never fetch its unseen top or bottom for auto crop.
@@ -760,7 +779,7 @@ function Ribbon(plan){
     var p=plan.page-1;
     this.top=clamp(this.points[p]+this.heights[p]*plan.y,0,this.max());
     this.target=this.top;this.targetZoom=1;this.targetX=0;
-    this.version=0;this.live=true;this.dirty=false;
+    this.openedAt=now();this.previousTop=this.top;this.version=0;this.live=true;this.dirty=false;
 }
 Ribbon.prototype.reflow=function(z){
     var m=this.margin,k=(1-m[1]-m[3])/(1-m[0]-m[2]),n=this.plan.ratios.length;
@@ -774,6 +793,7 @@ Ribbon.prototype.reflow=function(z){
 Ribbon.prototype.resize=function(area){
     var p=this.page(this.top)-1,offset=this.top-this.points[p];
     this.area=area;this.reflow(this.zoom);
+    var limit=this.panLimit(this.zoom);this.targetX=clamp(this.panX,-limit,limit);
     this.relayout=true;this.move(this.points[p]+offset);
 };
 Ribbon.prototype.max=function(z){
@@ -803,11 +823,12 @@ Ribbon.prototype.measureMissing=function(op,ready,error){
     },function(msg){if(generation===l.version)error('size',msg);},12000);
     return true;
 };
+// Keep the displayed viewport only until its replacement decodes.
 // The reserve belongs to one live Ribbon. It never owns a visible node,
 // a plan ticket, a progress acknowledgement or a persistent URL store.
 Ribbon.prototype.canWarm=function(){
-    return this.live&&R.strip===this&&R.current===this.plan&&S.alive&&S.online&&S.reading&&
-        !S.busy&&!S.panel&&!S.modal&&!S.rebinding&&!S.blocked&&!document.hidden&&!this.suspended&&
+    return !this.manualStop&&S.ahead!==false&&this.live&&R.strip===this&&R.current===this.plan&&S.alive&&S.online&&S.reading&&
+        !S.busy&&!S.panel&&!S.modal&&!S.rebinding&&!S.blocked&&!document.hidden&&
         !R.batch&&!R.temporary&&!R.conflict&&!R.issue&&!view&&!this.problem&&!this.relayout&&
         this.zoom===this.targetZoom&&now()>=this.coolUntil;
 };
@@ -819,10 +840,12 @@ Ribbon.prototype.cancelWarm=function(){
     if(job.abort)job.abort();
 };
 Ribbon.prototype.clearWarm=function(){
-    clearTimeout(this.wake);clearTimeout(this.shrink);this.wake=this.shrink=null;
+    clearTimeout(this.wake);this.wake=null;
+    var freed=this.reserve.length+(this.warming?1:0);
+    if(freed)S.report('purge',{released:freed});
     this.cancelWarm();
     this.reserve.forEach(function(t){S.release(t.img);});
-    this.reserve=[];this.fastUntil=this.lastTravel=0;
+    this.reserve=[];
 };
 Ribbon.prototype.pressure=function(){
     if(this.loading)this.pause();
@@ -851,44 +874,31 @@ Ribbon.prototype.park=function(t){
     this.reserve.sort(function(a,b){return (rank[a.id]||999)-(rank[b.id]||999);});
     var total=this.warming?this.warming.pixels:0,count=this.warming&&this.warming.img?1:0;
     this.reserve=this.reserve.filter(function(band){
-        if(count>=6||total+band.pixels>this.budget){S.release(band.img);return false;}
+        if(!rank[band.id]||count>=8||total+band.pixels>this.budget){S.release(band.img);return false;}
         total+=band.pixels;count++;return true;
     },this);
-};
-Ribbon.prototype.travel=function(delta){
-    if(Math.abs(delta)<1e-8)return;
-    if(this.zoomWait){this.zoomWait=0;clearTimeout(this.wake);this.wake=null;}
-    var t=now(),dir=delta<0?-1:1,dt=t-this.lastTravel;
-    if(this.direction!==dir)this.fastUntil=0;
-    else if(dt>=0&&dt<100&&Math.abs(delta)*this.area.w*this.zoom>=Math.max(7,dt*.62)){
-        this.fastUntil=t+420;
-        var l=this;
-        clearTimeout(this.shrink);
-        this.shrink=setTimeout(function(){l.queueWarm();},450);
-    }
-    this.direction=dir;this.lastTravel=t;
 };
 Ribbon.prototype.windowBands=function(top,visible){
     var l=this,z=l.zoom,h=l.area.h/(l.area.w*z);
     if(top===undefined)top=l.top;
     var end=top+h;
-    var ahead=h*(now()<l.fastUntil?3:2.5),behind=h;
+    var ahead=h*2,behind=h;
     var after=l.visible(end,z,end+(l.direction>0?ahead:behind));
     var before=l.visible(Math.max(0,top-(l.direction>0?behind:ahead)),z,top).reverse();
     var front=l.direction>0?after:before,back=l.direction>0?before:after;
     function missing(t){return !S.find(visible||l.tiles,t.id);}
     front=front.filter(missing);back=back.filter(missing);
     // Give an immediate reversal a ready neighbour before filling the tail.
-    return front.slice(0,2).concat(back.slice(0,1),front.slice(2),back.slice(1)).slice(0,6);
+    return front.slice(0,2).concat(back.slice(0,1),front.slice(2),back.slice(1)).slice(0,8);
 };
 Ribbon.prototype.queueWarm=function(delay){
     var l=this;
     if(l.wake||!l.canWarm())return;
-    l.wake=setTimeout(function(){l.wake=null;l.warm();},Math.max(delay===undefined?12:delay,l.zoomWait-now()));
+    l.wake=setTimeout(function(){l.wake=null;l.warm();},delay===undefined?12:delay);
 };
 Ribbon.prototype.warm=function(){
     var l=this,p=l.plan;
-    if(!l.canWarm()||l.loading||l.lead)return;
+    if(!l.canWarm()||l.loading)return;
     var bands=l.windowBands(),used=0;
     l.reserve=l.reserve.filter(function(t){
         if(!S.find(bands,t.id)){S.release(t.img);return false;}
@@ -912,7 +922,7 @@ Ribbon.prototype.warm=function(){
         if(l.warming!==job){S.release(img);return;}
         clearTimeout(job.timer);l.warming=null;
         if(l.canWarm()&&!l.loading&&S.find(l.windowBands(),tile.id)){
-            tile.img=img;l.park(tile);
+            tile.img=img;l.park(tile);l.reportBuffer();
         }else S.release(img);
         l.queueWarm(0);
     }
@@ -929,8 +939,8 @@ Ribbon.prototype.warm=function(){
         // at 2.1 MP. For native strips mirror Render's long edge limit.
         var edge=l.bandEdge(tile);
         var q=p.prefs.quality||0,cap=[2560,1440,3584,p.prefs.pixels||2400][q];
-        var maxEdge=Math.min(cap,Math.ceil(clamp(Math.ceil(edge),96,4096)*[1.18,.85,1.65,1][q]));
-        job.pixels=l.continuous?2100000:maxEdge*maxEdge;
+        var maxEdge=Math.max(96,Math.min(cap,Math.ceil(clamp(Math.ceil(edge),96,4096)*[1.18,.85,1.65,1][q])));
+        job.pixels=l.continuous?Math.min(2100000,maxEdge*maxEdge):maxEdge*maxEdge;
         if(job.pixels>l.budget)continue;
         // Make room only by evicting lower-priority entries. Never ping-pong.
         for(var k=bands.length-1;k>i&&used+job.pixels>l.budget;k--){
@@ -938,12 +948,38 @@ Ribbon.prototype.warm=function(){
             if(stale){l.promote(stale.id);used-=stale.pixels;S.release(stale.img);}
         }
         if(used+job.pixels>l.budget)continue;
+        if(l.reserve.length>=8)return;
         l.warming=job;
         job.timer=setTimeout(drop,6500);
-        job.img=l.loadBand(tile,'warm'+(++ticket),{start:now()},function(img){job.ok(img);},function(k,m){job.fail(k,m);});
+        job.trace='warm'+(++ticket);
+        job.img=l.loadBand(tile,job.trace,{start:now()},function(img){job.ok(img);},function(k,m){job.fail(k,m);});
         return;
     }
 };
+// Move the request itself to the foreground. Never send a second request
+// for an approaching tile, and give ordinary failures the normal retry UI.
+Ribbon.prototype.claim=function(tile,op,ok,fail){
+    var job=this.warming;
+    if(!job||!job.img||job.id!==tile.id)return false;
+    clearTimeout(job.timer);this.warming=null;
+    job.ok=ok;job.fail=fail;op.reused=true;op.adopted=job.trace;op.images.push(job.img);return true;
+};
+
+Ribbon.prototype.snapshot=function(){
+    var line=this,w=line.warming,up=0,down=0,size=w?w.pixels:0;
+    line.reserve.forEach(function(t){
+        size+=t.pixels;
+        if(t.end<=line.top+1e-7)up++;else down++;
+    });
+    return {up:up,down:down,bytes:size*4,inflight:w&&w.img?1:0};
+};
+Ribbon.prototype.reportBuffer=function(){
+    if(S.logging)S.report('buffer',this.snapshot());
+};
+Ribbon.prototype.freeBuffer=function(){
+    this.manualStop=true;this.clearWarm();
+};
+Ribbon.prototype.panLimit=function(z){return Math.max(0,this.area.w*(z-1)/2);};
 Ribbon.prototype.bandEdge=function(t){
     return Math.min(this.area.w*this.targetZoom,this.area.w)*Math.max(1,t.end-t.start);
 };
@@ -952,29 +988,19 @@ Ribbon.prototype.loadBand=function(t,trace,row,ok,fail){
     return imagePage(this.plan.vol,t.page,this.bandEdge(t),trace,t.from,t.to,ok,fail,row,
         this.continuous?m[0]:undefined,this.continuous?1-m[2]:undefined);
 };
-// Move the request itself to the foreground. Never send a second request
-// for an approaching tile, and give ordinary failures the normal retry UI.
-Ribbon.prototype.claim=function(tile,op,ok,fail){
-    var job=this.warming;
-    if(!job||!job.img||job.id!==tile.id)return false;
-    clearTimeout(job.timer);this.warming=null;
-    job.ok=ok;job.fail=fail;op.reused=true;op.images.push(job.img);return true;
-};
 Ribbon.prototype.applySizes=function(out,z){
     var p=this.plan,anchor=this.tiles.length?this.tiles[0].page-1:p.page-1,old=this.points[anchor];
     out.sizes.forEach(function(r,i){p.ratios[out.start+i-1]=r;});
     this.reflow(z);
     var shift=this.points[anchor]-old;
     this.tiles.forEach(function(t){t.start+=shift;t.end+=shift;});
+    // PDF measurements can move the coordinate origin of adjacent bands.
+    this.reserve.forEach(function(t){t.start+=shift;t.end+=shift;});
     // A metadata correction above the viewport moves the coordinate origin,
     // not the image on screen. Exclude it from the touch displacement.
     this.originShift+=shift;
     this.top+=shift;this.target=clamp(this.target+shift,0,this.max(z));
     if(this.baseTop!==undefined)this.baseTop+=shift;
-    if(this.lead){
-        this.lead=this.target-this.top;
-        this.position(this.target,this.targetX,true);
-    }
 };
 Ribbon.prototype.visible=function(top,z,until){
     var tiles=[],end=until===undefined?top+this.area.h/(this.area.w*z):until,m=this.margin,dh=1-m[1]-m[3];
@@ -1014,8 +1040,12 @@ Ribbon.prototype.build=function(op,ready,error){
         else newTiles.push(tile);
     });
     handoff.forEach(function(t){if(!S.find(kept,t.id))S.release(t.img);});
+    if(newTiles.length&&line.warming){
+        var claimed=S.find(newTiles,line.warming.id);
+        if(!line.warming.img||!claimed)line.cancelWarm();
+        else{newTiles.splice(newTiles.indexOf(claimed),1);newTiles.unshift(claimed);}
+    }
     op.handoff=null;
-    if(newTiles.length&&line.warming&&(!line.warming.img||!S.find(newTiles,line.warming.id)))line.cancelWarm();
     op.missing=kept.length?kept.concat(newTiles):newTiles;
     var next=0,remaining=newTiles.length;
     if(!tiles.length){error('empty','无法显示该区域');return;}
@@ -1050,20 +1080,12 @@ Ribbon.prototype.build=function(op,ready,error){
         if(R.batch!==op&&R.strip!==line)return;
         if(line.loading===op){
             var desired=line.visible(line.target,line.targetZoom);
-            if(op.finger&&z===line.targetZoom&&!line.sameWork(op,desired)&&
+            if(z===line.targetZoom&&!line.sameWork(op,desired)&&
                 op.missing.some(function(t){return S.find(desired,t.id);})){
                 // Keep the decoded portion in the foreground operation. A
                 // taller or rotated viewport can need several more bands.
-                // It must also work when pressure has disabled speculation.
                 op.handoff=op.missing;op.tiles=null;
                 line.build(op,ready,error);return;
-            }
-            if(z===line.targetZoom&&line.canWarm()&&!line.sameWork(op,desired)&&
-                op.missing.length&&op.missing.every(function(t){return S.find(desired,t.id);})){
-                // Finger travel overtook a pending request. Reuse the completed
-                // prefix and ask only for any additional pieces now in view.
-                op.missing.forEach(function(t){line.park(t);});op.images=[];
-                line.abort();line.move(line.target,null,op.finger?'finger':true);return;
             }
             if(z!==line.targetZoom||!line.sameWork(op,desired)){
                 line.abort();line.move(line.target,null,op.finger?'finger':false);return;
@@ -1089,7 +1111,10 @@ Ribbon.prototype.build=function(op,ready,error){
                 return false;
             });
         }
-        tiles.forEach(function(t){line.promote(t.id);});
+        tiles.forEach(function(t){
+            if(S.find(line.reserve,t.id))S.report('hit',{trace:t.img._trace},true);
+            line.promote(t.id);
+        });
         line.tiles.forEach(function(t){if(!S.find(tiles,t.id))line.park(t);});
         line.node=node;line.baseTop=top;line.baseX=x;
         node.style.transform='';node.style.overflow='visible';
@@ -1097,6 +1122,8 @@ Ribbon.prototype.build=function(op,ready,error){
             var img=t.img,begin=Math.round((t.start-top)*width),bottom=Math.round((t.end-top)*width);
             var sides=line.auto&&line.auto[t.page],span=sides?width/(1-sides[0]-sides[1]):width;
             var left=Math.round((line.area.w-width)/2+x-(sides?sides[0]*span:0));
+            // Automatic cropping must not leak pixels into the side margins below 100%.
+            img.style.clipPath=sides&&z<1?'inset(0 '+sides[1]*100+'% 0 '+sides[0]*100+'%)':'';
             img.style.top=begin+'px';img.style.left=left+'px';
             img.style.height=bottom-begin+'px';img.style.width=Math.ceil(span)+'px';
             img._piece={img:img,page:t.page,src:box(0,0,1,1),original:box(line.margin[0],t.from,1-line.margin[0]-line.margin[2],t.to-t.from),
@@ -1104,8 +1131,8 @@ Ribbon.prototype.build=function(op,ready,error){
             t.left=left;t.begin=begin;
             if(node.children[index]!==img)node.insertBefore(img,node.children[index]||null);
         });
-        line.lead=line.gapPx=0;
         line.tiles=tiles;line.top=top;line.zoom=z;line.panX=x;
+        line.checkEdges();
         ready(node);
     }
     function fail(why,msg){
@@ -1124,11 +1151,6 @@ Ribbon.prototype.build=function(op,ready,error){
         if(!line.claim(tile,op,loaded,fail))op.images.push(line.loadBand(tile,op.trace,row,loaded,fail));
     }
     if(!remaining)display();else{
-        if(line.warming&&newTiles.length>2&&line.warming.id!==newTiles[0].id&&line.warming.id!==newTiles[1].id){
-            // Claim an in-flight request immediately even on a large jump.
-            var already=S.find(newTiles,line.warming.id);
-            if(already){newTiles.splice(newTiles.indexOf(already),1);newTiles.unshift(already);}
-        }
         pump();pump();
     }
 };
@@ -1146,43 +1168,68 @@ Ribbon.prototype.update=function(moved){
 };
 Ribbon.prototype.abort=function(){
     var op=this.loading;if(!op)return;
-    this.loading=null;this.version++;stopHint(op);this.retract();
+    this.loading=null;this.version++;stopHint(op);
     clearTimeout(op.timer);if(op.abort)op.abort();
     op.images.forEach(function(img){if(img.cancel)img.cancel();});
 };
-// top is the last fully covered viewport. lead only translates its existing
-// pixels. The clipped reading surface supplies the chosen paper colour.
-Ribbon.prototype.visualTop=function(){return this.top+this.lead;};
-Ribbon.prototype.retract=function(){
-    if(!this.lead)return;
-    this.lead=this.gapPx=0;
-    this.position(this.top,this.panX);
+// Pending input can move ahead. Only a covered viewport may be presented.
+Ribbon.prototype.visualTop=function(){return this.top;};
+Ribbon.prototype.checkEdges=function(){
+    var tiles=this.tiles,w=this.area.w*this.zoom,first=tiles[0],last=tiles[tiles.length-1];
+    if(!first)return;
+    var seam=this.continuous?this.plan.prefs.seam*4:0;
+    var a=(first.start-this.top)*w-(first.page>1&&first.from===this.margin[1]?seam:0);
+    var b=this.area.h-(last.end-this.top)*w-(last.page<this.plan.total&&Math.abs(last.to+this.margin[3]-1)<1e-8?seam:0);
+    if(last.page===this.plan.total&&Math.abs(last.to+this.margin[3]-1)<1e-8)b=0;
+    this.gapPx=Math.max(0,Math.round(a),Math.round(b));
+    if(this.gapPx&&!this.edgeSince)this.edgeSince=now();
+    if(this.edgeSince){
+        this.edgePeak=Math.max(this.edgePeak||0,this.gapPx);
+        if(!this.gapPx){
+            S.report('gap',{ms:now()-this.edgeSince,peak:this.edgePeak});
+            this.edgePeak=this.edgeSince=0;
+        }
+    }
 };
-Ribbon.prototype.slideTo=function(goal,edge){
-    var w=this.area.w*this.zoom,limit=Math.max(0,Math.floor(this.area.h*.75)-1);
-    // Include any seam in the three-quarter-screen limit, even after rounding.
-    var visibleEnd=this.tiles[this.tiles.length-1].end-this.area.h/w;
-    edge=goal>edge?Math.min(edge,visibleEnd):Math.max(edge,this.tiles[0].start);
-    var y=clamp(goal,edge-limit/w,edge+limit/w);
-    this.target=y;
-    if(!this.lead)vision.changed(false);
-    this.lead=y-this.top;
-    this.gapPx=Math.min(limit,Math.ceil(Math.abs(y-edge)*w));
-    this.position(y,this.targetX,true);
-};
-Ribbon.prototype.position=function(top,x,transient){
+Ribbon.prototype.position=function(top,x){
     var dx=Math.round(x-this.baseX),dy=Math.round((this.baseTop-top)*this.area.w*this.zoom);
     this.node.style.transform='translate3d('+dx+'px,'+dy+'px,0)';
     for(var i=0;i<this.tiles.length;i++){
         var t=this.tiles[i],dest=t.img._piece.dest;
         dest.x=t.left+dx;dest.y=t.begin+dy;
     }
-    if(!transient){this.top=top;this.panX=x;this.lead=this.gapPx=0;}
+    this.top=top;this.panX=x;this.checkEdges();
+};
+// The phone plans compressed bands from geometry, independent of client image lifetime.
+Ribbon.prototype.viewport=function(){
+    if(!this.tiles.length||S.ahead===false)return null;
+    var first=this.tiles[0],last=this.tiles[this.tiles.length-1],m=this.margin;
+    var idle=now()-(this.lastMove||this.openedAt)>650;
+    return {seq:this.plan.seq,first:first.page,last:last.page,top:first.from,bottom:last.to,
+        edge:Math.ceil(this.area.w*Math.min(1,this.zoom)),span:this.area.h/(this.area.w*this.zoom),
+        x1:Math.round(m[0]*1e6)/1e6,x2:Math.round((1-m[2])*1e6)/1e6,y1:m[1],y2:1-m[3],
+        dir:idle||now()<this.balancedUntil?0:(this.travelDir||1),
+        start:!this.lastMove,fast:!idle&&!!this.fast};
+};
+Ribbon.prototype.reportMove=function(moved){
+    var time=now(),line=this;
+    if(moved&&this.top!==this.previousTop){
+        var dir=this.top>this.previousTop?1:-1;
+        if(this.travelDir&&this.travelDir!==dir&&time-this.lastMove<650)this.balancedUntil=time+650;
+        this.fast=!!this.lastMove&&Math.abs(this.top-this.previousTop)*this.area.w*this.zoom>Math.max(8,time-this.lastMove)*1.25;
+        this.travelDir=dir;this.lastMove=time;
+    }
+    this.previousTop=this.top;
+    if(this.notifyTimer||S.ahead===false)return;
+    this.notifyTimer=setTimeout(function(){
+        line.notifyTimer=null;
+        if(R.strip!==line||!line.live||!S.alive||!S.online||S.busy||S.panel||document.hidden||S.rebinding||line.loading)return;
+        var hint=line.viewport();if(hint)call('viewport',{viewport:hint},function(){},function(){},3500);
+    },135);
 };
 Ribbon.prototype.shown=function(moved,changed){
-    if(this.staging||this.lead)return;
     var page=this.plan.page,end=this.plan.end;
-    this.update(this.continuous&&moved);this.queueWarm();
+    this.update(this.continuous&&moved);this.reportMove(moved);this.queueWarm();
     if($('zoomValue'))$('zoomValue').textContent=Math.round(R.zoom*100)+'%';
     vision.changed(changed);
     if(this.continuous?page!==this.plan.page:moved||end!==this.plan.end||this.command)this.dirty=true;
@@ -1204,9 +1251,11 @@ Ribbon.prototype.move=function(y,cmd,direct){
     if(cmd)this.command=cmd;
     line.target=clamp(y,0,line.max(z));
     var sameScale=!line.relayout&&z===line.zoom;
-    var finger=direct==='finger'&&sameScale&&!line.motion&&!line.command;
-    if(line.lead&&!finger)line.abort();
-    if(sameScale&&direct)line.travel(line.target-line.visualTop());
+    var finger=direct==='finger'&&sameScale&&!line.motion&&!line.command,tail=0;
+    if(sameScale&&Math.abs(line.target-line.top)>1e-8){
+        line.direction=line.target>line.top?1:-1;
+        line.manualStop=false;
+    }
     if(sameScale&&line.tiles.length){
         var first=line.tiles[0],last=line.tiles[line.tiles.length-1],span=line.area.h/(line.area.w*z);
         // A page seam is already known background. Include just that seam
@@ -1218,34 +1267,7 @@ Ribbon.prototype.move=function(y,cmd,direct){
         var low=Math.min(first.start-leading,line.top),high=Math.max(last.end+trailing-span,line.top);
         var safe=clamp(line.target,low,high);
         if(Math.abs(safe-line.target)<1e-8)safe=line.target;
-        // Cross a decoded boundary synchronously. If the finger overshoots
-        // the reserve, show its contiguous prefix before waiting at the edge.
-        if(direct&&safe!==line.target&&line.reserve.length){
-            var forward=line.target>line.top,edge=forward?high+span:low,limit=forward?line.target+span:line.target;
-            var path=forward?line.visible(edge,z,limit):line.visible(limit,z,edge).reverse();
-            for(var j=0;j<path.length&&S.find(line.reserve,path[j].id);j++){
-                var band=path[j];
-                safe=forward?Math.min(line.target,band.end-span):Math.max(line.target,band.start);
-            }
-            if(j>0&&Math.abs(safe-line.top)>1e-8&&safe!==line.target&&!line.loading){
-                var goal=line.target;
-                // Attach any ready prefix now. It is an intermediate position,
-                // not a page the user has seen or a location to acknowledge.
-                line.staging=finger;
-                try{line.move(safe);}finally{line.staging=false;}
-                if(line.loading||line.problem)return;
-                line.move(goal,null,direct);return;
-            }
-            // The ordinary fast path only translates existing DOM children.
-            // Fall through to build() to attach the new, already decoded ones.
-            if(j===path.length&&j>0)safe=null;
-            else safe=clamp(line.target,low,high);
-        }
-        if(finger&&safe!==null&&safe!==line.target){
-            // Leave the complete viewport intact as the rollback point.
-            // Neither the pending position nor a page under it can be saved.
-            line.slideTo(line.target,safe);
-        }else if(safe!==null&&(safe===line.target||direct&&Math.abs(line.target-line.top)<span*.5)){
+        if(safe===line.target||direct){
             if(safe===line.target)line.abort();
             var moved=Math.abs(safe-line.top)>1e-8;
             if(moved||line.panX!==line.targetX){
@@ -1264,18 +1286,38 @@ Ribbon.prototype.move=function(y,cmd,direct){
             }
         }
     }
+    // A fast swipe may span several bands. Present the ready prefix first,
+    // then advance one adjacent decode at a time. Keep the remainder as a
+    // distance so PDF measurements can move the origin without losing it.
+    if(finger&&Math.abs(line.target-line.top)>1e-8){
+        var forward=line.target>line.top,edge=line.top;
+        var toward=line.visible(line.target,z);
+        if(!forward)toward.reverse();
+        for(var i=0;i<toward.length;i++){
+            var t=toward[i];
+            if(S.find(line.tiles,t.id))continue;
+            if(!(line.plan.ratios[t.page-1]>0))break;
+            var missing=!line.buffered(t.id);
+            if(missing&&Math.abs(edge-line.top)>1e-8)break;
+            edge=forward?Math.min(line.target,t.end-span):Math.max(line.target,t.start);
+            if(missing)break;
+        }
+        if((edge-line.top)*(line.target-line.top)>0&&Math.abs(edge-line.target)>1e-8){
+            tail=line.target-edge;line.target=edge;
+        }
+    }
     if(line.loading){
         var next=line.visible(line.target,z);
         if(line.loading.z===z&&(!line.loading.tiles||line.sameWork(line.loading,next)||
             direct&&line.loading.missing.length&&line.loading.missing.every(function(t){return S.find(next,t.id);}))){
+            line.loading.tail=tail;
             if(finger){line.loading.finger=true;line.loading.reused=true;S.touchReport.attach(line.loading);}
             return;
         }
         line.abort();
-        if(finger&&safe!==null&&safe!==line.target)line.slideTo(line.target,safe);
     }
     vision.stop();
-    var op=line.loading={images:[],rows:[],start:now(),trace:'scroll'+(++ticket),z:z,finger:finger};
+    var op=line.loading={images:[],rows:[],start:now(),trace:'scroll'+(++ticket),z:z,finger:finger,tail:tail};
     S.touchReport.attach(op);
     function failed(kind,msg){
         S.touchReport.phase(op,'图带失败');
@@ -1296,22 +1338,30 @@ Ribbon.prototype.move=function(y,cmd,direct){
     op.timer=setTimeout(function(){failed('timeout',line.continuous?'连读区域加载超时':'条漫加载超时');},23000);
     line.build(op,function(){
         clearTimeout(op.timer);stopHint(op);line.loading=null;
-        op.stats={replaceMs:now()-op.start};S.touchReport.phase(op,'图带已交接');
+        op.stats={replaceMs:now()-op.start};
+        if(op.images.length||op.stats.replaceMs>16)S.report('wait',{trace:op.adopted||op.trace,ms:Math.round(op.stats.replaceMs),
+            inputMs:Math.max(0,now()-(S.lastInput||op.start)),gap:line.gapPx});
+        else S.report('frame',{trace:op.trace,ms:Math.round(op.stats.replaceMs),gap:line.gapPx},true);
+        S.touchReport.phase(op,'图带已交接');
         var moved=!line.relayout&&oldZoom===line.zoom&&Math.abs(previous-line.top)>.000001;
         line.relayout=false;
         line.shown(moved,moved||oldZoom!==line.zoom||oldX!==line.panX);
+        if(op.tail&&moved&&!line.loading&&!S.panel&&!S.modal)line.move(line.top+op.tail,null,'finger');
     },failed);
 };
 Ribbon.prototype.saveNow=function(){
     clearTimeout(this.saveTimer);
-    if(this.lead||this.staging||!this.dirty||R.strip!==this)return;this.dirty=false;
+    if(!this.dirty||R.strip!==this)return;this.dirty=false;
     var op=this.command&&!this.motion?{start:now(),req:{command:this.command},trace:'strip'+(++ticket),stats:{}}:null;
     if(op)this.command=null;
     commit(op,false);
 };
-Ribbon.prototype.pause=function(){
+Ribbon.prototype.pause=function(keep){
+    if(!keep)this.clearWarm();
+    else{clearTimeout(this.wake);this.wake=null;this.cancelWarm();}
+    clearTimeout(this.notifyTimer);this.notifyTimer=null;
     this.motion=0;
-    this.abort();this.retract();this.clearWarm();this.scheduled=0;this.deltaX=this.deltaY=0;
+    this.abort();
     if(this.command){S.ack(this.command,'failed','操作已取消');this.command=null;}
     clearTimeout(this.saveTimer);
     this.target=this.top;this.targetZoom=this.zoom;this.targetX=this.panX;if(this.continuous)this.reflow(this.zoom);
@@ -1334,57 +1384,50 @@ Ribbon.prototype.shift=function(screens,cmd){
 };
 Ribbon.prototype.scale=function(z,fx,fy){
     if(this.loading)this.pause();else this.clearWarm();
-    // Pinch samples change the window repeatedly. Let visible detail settle
-    // before preparing neighbours. Direct travel can resume earlier.
-    this.zoomWait=now()+380;
-    var at=this.target+fy/(S.w*this.targetZoom),mx=S.w*(z-1)/2;
+    this.manualStop=false;
+    var at=this.target+fy/(S.w*this.targetZoom),mx=this.panLimit(z);
+    this.motion=0;
     this.targetX=clamp((this.targetX+S.w/2-fx)*z/this.targetZoom+fx-S.w/2,-mx,mx);
     if(this.continuous){
         var p=this.page(at)-1,dy=at-this.points[p];
         this.reflow(z);at=this.points[p]+dy;
     }
-    this.targetZoom=z;this.move(at-fy/(S.w*z));this.queueWarm();
+    this.targetZoom=z;this.move(at-fy/(S.w*z));
 };
 Ribbon.prototype.pan=function(dx,dy,continuousInput){
-    var l=this;
+    var l=this,t=now();
+    if(continuousInput&&S.logging){
+        var source=continuousInput==='finger'?1:continuousInput==='axis'?2:3;
+        if(!l.statAt||t-l.statAt>=750||source!==l.statSource){
+            if(l.statFrames)S.report('scroll',{source:l.statSource,frames:l.statFrames,blocked:l.statBlocked,
+                peak:l.statPeak,gap:l.statGap,ms:Math.round(t-l.statAt),zoom:Math.round(l.zoom*100)});
+            l.statAt=t;l.statSource=source;l.statFrames=l.statBlocked=l.statPeak=l.statGap=0;
+        }
+        l.statFrames++;
+        if(l.loading)l.statBlocked++;
+        if(l.statLast&&t-l.statLast<750)l.statPeak=Math.max(l.statPeak,Math.round(t-l.statLast));
+        l.statLast=t;l.statGap=Math.max(l.statGap,l.gapPx);
+    }
     if(continuousInput==='finger'){
-        var width=S.w*l.targetZoom,mxFinger=(width-S.w)/2;
+        var width=S.w*l.targetZoom,mxFinger=l.panLimit(l.targetZoom);
         l.targetX=clamp(l.targetX+dx,-mxFinger,mxFinger);
-        // Never integrate beyond the visible limit. On reversal the finger
-        // unwinds the exposed paper first, with no queued travel to repay.
-        var from=l.lead?l.visualTop():l.target;
-        if(!l.lead&&(from-l.top)*dy>0)from=l.top;
+        // Reverse immediately and cap the pending gesture to one viewport.
+        var from=l.target+(l.loading&&l.loading.tail||0);
+        if((from-l.top)*dy>0)from=l.top;
+        var span=l.area.h/width;
+        dy=clamp(dy,(from-l.top-span)*width,(from-l.top+span)*width);
         l.move(from-dy/width,null,'finger');return;
     }
-    if(continuousInput==='axis'&&l.continuous){
-        var limit=S.w*(l.targetZoom-1)/2;
-        l.targetX=clamp(l.panX+dx,-limit,limit);
-        l.move(l.top-dy/(S.w*l.targetZoom),null,true);return;
-    }
-    if(!l.continuous||!continuousInput){
-        var mx=S.w*(l.targetZoom-1)/2;
-        l.targetX=clamp(l.targetX+dx,-mx,mx);
-        l.move(l.target-dy/(S.w*l.targetZoom),null,!!continuousInput);return;
-    }
-    l.deltaX=(l.deltaX||0)+dx;l.deltaY=(l.deltaY||0)+dy;
-    if(l.scheduled)return;
-    var token=l.scheduled=++ticket;
-    frame(function(){
-        if(l.scheduled!==token)return;
-        var x=l.deltaX,y=l.deltaY,z=l.targetZoom,limit=S.w*(z-1)/2;
-        l.scheduled=l.deltaX=l.deltaY=0;
-        if(!l.live||R.strip!==l||R.temporary||S.busy||S.panel||S.modal||S.rebinding)return;
-        l.targetX=clamp(l.panX+x,-limit,limit);
-        // Sample from the painted edge, never integrate time spent waiting.
-        l.move(l.top-y/(S.w*z),null,true);
-    });
+    var mx=l.panLimit(l.targetZoom);
+    // Both controller sources already run on the frame clock.
+    var sampled=continuousInput&&l.continuous;
+    l.targetX=clamp((sampled?l.panX:l.targetX)+dx,-mx,mx);
+    l.move((sampled?l.top:l.target)-dy/(S.w*l.targetZoom),null,!!continuousInput);
 };
 Ribbon.prototype.brake=function(continuing){
     if(this.motion||this.command||this.targetZoom!==this.zoom||this.relayout)return;
-    this.scheduled=this.deltaX=this.deltaY=0;
-    // A fresh touch stops inertia, but must not restart an outstanding
-    // decode. Its bounded target is already the visible position.
-    if(continuing&&this.lead&&this.loading&&this.loading.finger)return;
+    // A new touch may reuse an in-flight decode. Reversal cancels stale demand.
+    if(continuing&&this.loading&&this.loading.finger)return;
     this.abort();this.target=this.top;this.targetX=this.panX;
     this.saveNow();this.queueWarm(0);vision.schedule();
 };
@@ -2005,7 +2048,7 @@ function editCrop(manual){
     update();focus(0);
 }
 function settings(read,global){S.preferences.open(read,global);}
-S.settingsPanel=function(){begin('settings','preferences');};
+S.settingsPanel=function(){begin('settings','preferences');stopFlight(false);S.dropCovers();};
 S.editCrop=editCrop;
 function panelAction(action){
     if(S.panel==='settings')return S.preferences.key(action);
@@ -2053,6 +2096,9 @@ S.extend(S,{open:open,exit:exit,retry:retry,turn:turn,physical:physical,zoom:zoo
     rememberTurn:rememberTurn,resumeTurn:resumeTurn,boundary:boundary,cancel:cancel,item:item,getPrefs:prefs,number:number,detach:detach,attached:attached});
 S.listen(window,'pagehide',function(){
     S.stopGlide();S.touchReport.enable(false);stopHint(hintOwner);R.returnPoint=null;cancel('pagehide');stopDrag();if(unbindBar)unbindBar();clearTimeout(panelTimer);clearTimeout(numberTimer);vision.reset();
+    stopFlight(false);
     if(R.strip)R.strip.destroy();dispose(surface.firstChild);
+    R.strip=R.current=R.queue=R.retrySave=R.manualReceipt=R.waiting=R.conflict=null;
+    view=failed=null;controls=[];S.cacheReport(true);
 });
 }(window.Shelf));

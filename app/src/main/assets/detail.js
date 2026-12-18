@@ -61,6 +61,10 @@ function drawLens(extra){
     ctx.fillStyle=S.paperColor(S.getPrefs().paper);ctx.fillRect(0,0,t.w,t.h);
     ctx.save();
     ctx.scale(t.scale,t.scale);ctx.translate(-t.view.x,-t.view.y);
+    var line=S.reader.strip;
+    if(line&&line.zoom<1){
+        var bounds=pageBounds();ctx.beginPath();ctx.rect(bounds.x,0,bounds.w,S.h);ctx.clip();
+    }
     sourcePieces().forEach(function(k){
         var a=k.src,b=k.dest,i=k.img;
         ctx.drawImage(i,a.x*i.naturalWidth,a.y*i.naturalHeight,a.w*i.naturalWidth,a.h*i.naturalHeight,b.x,b.y,b.w,b.h);
@@ -95,6 +99,10 @@ function request(){
     if(!p||!t&&fine.firstChild||!S.alive||!S.reading||S.busy||S.rebinding||S.blocked||!S.online||S.panel||S.modal||document.hidden||
        r.strip&&(r.strip.loading||r.strip.motion||r.strip.targetZoom!==r.strip.zoom))return;
     var viewport=t?t.view:bounds(0,0,S.w,S.h),scale=t?t.scale*t.pixel:1;
+    if(r.strip&&r.strip.zoom<1){
+        var limit=pageBounds(),x=Math.max(viewport.x,limit.x);
+        viewport=bounds(x,viewport.y,Math.max(0,Math.min(viewport.x+viewport.w,limit.x+limit.w)-x),viewport.h);
+    }
     var rows=sourcePieces().map(function(k){return area(k,viewport,scale);}).filter(function(k){return !!k;});
     if(!rows.length||rows.length>8)return;
     // Bound the combined destination as well as each individual leaf.
@@ -162,7 +170,7 @@ function hold(on,x,y,touch){
     if(!r)return;
     if(!on){
         if(!r.temporary)return;
-        stop();r.temporary=null;if(r.strip)r.strip.queueWarm(35);lens.hidden=true;lens.width=lens.height=0;
+        stop();r.temporary=null;lens.hidden=true;lens.width=lens.height=0;
         if(!fine.firstChild)postpone();
         return;
     }

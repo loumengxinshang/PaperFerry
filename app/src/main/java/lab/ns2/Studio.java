@@ -18,6 +18,7 @@ import static java.nio.charset.StandardCharsets.UTF_8;
 /** The four everyday destinations. */
 final class Studio extends Ui {
     final MainActivity main;
+    final TimePanel times=new TimePanel(this);
     final SharedPreferences options;
     final LinearLayout root,content,bar;
     final ScrollView scroll;
@@ -29,9 +30,11 @@ final class Studio extends Ui {
     String page="home",focus="",category="全部",search="",group="",importMode=Catalog.AUTO;
     String preferenceTarget="phone",preferenceBook="";
     boolean list,loading,ready,first=true,batch;
-    int sort,filter,restoreY;
+    int sort,filter,restoreY,layoutVersion;
     Library lib;
     long seen=-1,structure=-1;
+    final Map<String,Integer> tabPositions=new HashMap<>(),railPositions=new HashMap<>();
+    final Map<String,HorizontalScrollView> rails=new HashMap<>();
     final Map<String,TextView> progressText=new HashMap<>();
     ProgressBar heroProgress;
     TextView volumeProgress;
@@ -72,7 +75,7 @@ final class Studio extends Ui {
             category=state.getString("category","全部");search=state.getString("search","");filter=state.getInt("filter",0);
             group=state.getString("bookGroup","");importMode=state.getString("importMode",Catalog.AUTO);
             preferenceBook=state.getString("prefBook","");preferenceTarget=state.getString("prefDevice","phone");
-            restoreY=state.getInt("scroll",0);
+            restoreY=state.getInt("scroll",0);times.book=state.getString("statsBook","");
             ArrayList<String> old=state.getStringArrayList("trail");
             if(old!=null)trail.addAll(old);
             ArrayList<Integer> points=state.getIntegerArrayList("offsets");
@@ -82,6 +85,7 @@ final class Studio extends Ui {
         mount();reload();
     }
     void save(Bundle b){
+        b.putString("statsBook",times.book);
         b.putString("screen",page);b.putString("focus",focus);b.putString("category",category);b.putString("search",search);
         b.putString("bookGroup",group);b.putInt("filter",filter);b.putString("importMode",importMode);
         b.putString("prefBook",preferenceBook);b.putString("prefDevice",preferenceTarget);
@@ -102,13 +106,32 @@ final class Studio extends Ui {
         main.setContentView(root);bars(root);draw(false,ready?scroll.getScrollY():restoreY);
     }
     void resume(){
-        if(ready&&seen!=lib.generation)reload();
+        if(ready&&seen!=lib.phoneGeneration)reload();
+        recoverCovers();
+    }
+    private final Runnable restoreArt=this::restoreVisible;
+    void restoreVisible(){if(ready&&live())checkArt(content,true);}
+    void recoverCovers(){
+        if(!ready||!live())return;
+        content.removeCallbacks(restoreArt);
+        content.postOnAnimation(restoreArt);
+    }
+    void checkArt(View node,boolean wake){
+        if(node instanceof Art){
+            Art cover=(Art)node;
+            if(wake)cover.wake();
+            else if(cover.getDrawable()==null)cover.check();
+        }else if(node instanceof ViewGroup){
+            ViewGroup group=(ViewGroup)node;
+            for(int i=0;i<group.getChildCount();i++)checkArt(group.getChildAt(i),wake);
+        }
     }
     void tick(){
         if(!ready||!live())return;
         if(scanState!=null&&!store.status.contentEquals(scanState.getText()))scanState.setText(store.status);
-        services.tick();
-        if(!loading&&lib.generation!=seen&&!store.scanning.get()&&!batch&&
+        services.tick();times.tick();
+        if(!loading&&content.isShown())checkArt(content,false);
+        if(!loading&&lib.phoneGeneration!=seen&&!store.scanning.get()&&!batch&&
                 Arrays.asList("home","library","history","detail","marks").contains(page)
                 &&!(main.getCurrentFocus() instanceof EditText))reload();
     }
@@ -119,7 +142,7 @@ final class Studio extends Ui {
                 Library db=store.await();
                 long stamp,shape;JSONObject point;
                 synchronized(db){
-                    stamp=db.generation;shape=db.phoneStructure();
+                    stamp=db.phoneGeneration;shape=db.phoneStructure();
                     point=ready&&structure==shape&&seen!=stamp?copy(db.currentPoint()):null;
                 }
                 if(point!=null&&point.length()>0){
@@ -163,7 +186,10 @@ final class Studio extends Ui {
         page=to;draw(true,0);
     }
     void tab(String to){
-        trail.clear();offsets.clear();batch=false;selected.clear();page=to;draw(true,0);
+        String old=trail.isEmpty()?page:trail.peekLast();
+        tabPositions.put(old,offsets.isEmpty()?scroll.getScrollY():offsets.peekLast());
+        int y=page.equals(to)?0:tabPositions.getOrDefault(to,0);
+        trail.clear();offsets.clear();batch=false;selected.clear();page=to;draw(true,y);
     }
     boolean back(){
         if(batch){batch=false;selected.clear();draw(false,scroll.getScrollY());return true;}
@@ -190,12 +216,15 @@ final class Studio extends Ui {
         heading.setGravity(Gravity.CENTER_VERTICAL);flex(heading);return row;
     }
     void draw(boolean transition,int y){
-        progressText.clear();heroProgress=null;volumeProgress=null;
+        progressText.clear();heroProgress=null;volumeProgress=null;times.reset();
         if(!live())return;
         theme();bars(root);root.setBackgroundColor(bg);bar.setBackgroundColor(nav);
         services.clear();scanState=null;results=null;destination=null;
         int side=Math.max(18,(width()-760)/2);
         content.setPadding(dp(side),dp(15),dp(side),dp(30));
+        for(Map.Entry<String,HorizontalScrollView> row:rails.entrySet())
+            railPositions.put(row.getKey(),row.getValue().getScrollX());
+        rails.clear();
         content.removeAllViews();bar.removeAllViews();padding(bar,6,5);
         if(!ready){
             top("我的书房");note(content,"正在打开本机书库…");return;
@@ -222,12 +251,28 @@ final class Studio extends Ui {
             case "remote":services.remote();break;
             case "guide":services.guide();break;
             case "settings":settings();break;
+            case "time":times.panel(false);break;
+            case "bookTime":times.panel(true);break;
             case "preferences":preferences();break;
             case "data":data();break;
+            case "logs":logs();break;
             default:home();
         }
         if(transition)animate(content);
-        scroll.post(()->scroll.scrollTo(0,y));
+        // Restoring before layout clamps offsets to an empty child. Wait for
+        // the first traversal and reuse decoded covers before that frame paints.
+        int version=++layoutVersion;
+        root.getViewTreeObserver().addOnPreDrawListener(new ViewTreeObserver.OnPreDrawListener(){
+            @Override public boolean onPreDraw(){
+                root.getViewTreeObserver().removeOnPreDrawListener(this);
+                if(version!=layoutVersion||!live())return true;
+                scroll.scrollTo(0,y);
+                for(Map.Entry<String,HorizontalScrollView> row:rails.entrySet())
+                    row.getValue().scrollTo(railPositions.getOrDefault(row.getKey(),0),0);
+                if(page.equals("home"))checkArt(content,false);
+                return true;
+            }
+        });
     }
     static List<JSONObject> rows(JSONArray array){
         List<JSONObject> list=new ArrayList<>();for(int i=0;i<array.length();i++)list.add(array.optJSONObject(i));return list;
@@ -283,6 +328,7 @@ final class Studio extends Ui {
             heroProgress=progress;progress.setProgress(percentage(p));info.addView(progress,params(F,dp(6),8));
             action(info,"手机续读",true,()->read(lib.last(id(b))));click(art,()->open(b));click(t,()->open(b));
         }
+        if(!books.isEmpty()&&options.getBoolean("timeCard",true))times.home();
         services.compact();
         if(!lib.warning.isEmpty())note(content,lib.warning);
         if(books.isEmpty())empty(content,"让第一本书上架");
@@ -296,6 +342,7 @@ final class Studio extends Ui {
         LinearLayout head=group(content,true,4);
         flex(heading(head,title));link(head,"查看全部",()->go(recent?"history":"added"));
         HorizontalScrollView sc=new HorizontalScrollView(a);sc.setHorizontalScrollBarEnabled(false);
+        rails.put(title,sc);
         content.addView(sc,params(F,W,14));LinearLayout row=group(null,true,0);sc.addView(row);
         int w=Math.max(100,Math.min(143,(width()-54)/3));
         for(JSONObject b:items.subList(0,Math.min(12,items.size()))){
@@ -560,6 +607,7 @@ final class Studio extends Ui {
         setting(manage,"应用内书名",title(b),()->input("修改显示名","留空恢复目录名",title(b),false,t->change(id,"name",t)));
         setting(manage,"书单",b.optString("group","未分组"),()->setGroup(Collections.singletonList(id)));
         if(!novel){
+            setting(manage,"本书阅读统计",TimePanel.duration(lib.time.summary(id,java.time.LocalDate.now()).total),()->times.open(id));
             setting(manage,"阅读书签",array(b,"marks").length()+" 枚",()->go("bookmarks"));
             setting(manage,"单本阅读偏好","独立设置",()->choose("应用到",new String[]{"手机","NS2"},n->pref(n==0?"phone":"ns",id)));
             setting(manage,"查看各卷进度","重置",()->volumesInfo(id,vols,true));
@@ -746,6 +794,16 @@ final class Studio extends Ui {
         if(code!=Activity.RESULT_OK||data==null||data.getData()==null)return;
         Uri selection=data.getData();
         if(request==31){scan(selection,false);return;}
+        if(request>=40&&request<49){
+            int scope=(request-40)/3,source=(request-40)%3;
+            String file="PaperFerry-Logs-"+System.currentTimeMillis()+".zip";
+            android.util.DisplayMetrics d=a.getResources().getDisplayMetrics();
+            JSONObject env=obj("version",LabServer.VERSION,"android",Build.VERSION.RELEASE,"sdk",Build.VERSION.SDK_INT,
+                    "model",Build.MODEL,"width",d.widthPixels,"height",d.heightPixels,"logging",store.log.mode());
+            store.submit(()->store.export(selection,file,"application/zip",stream->store.log.export(stream,scope,source,env)),
+                    err->toast(err.isEmpty()?"已导出 "+file:err));
+            return;
+        }
         if(request==32||request==33){
             boolean config=request==33;
             String file="NS2-"+(config?"config":"progress")+"-"+System.currentTimeMillis()+".json";
@@ -766,6 +824,7 @@ final class Studio extends Ui {
                     lib.verifyFiles(backup);
                     ui.post(()->{
                         if(live())confirm(config?"应用配置":"恢复阅读进度","已核对 "+count+" 本作品。将替换相应记录，原始文件和来源授权不变。"+
+                                (!config&&backup.has("readingTime")?"此次恢复将替换全部阅读时间及手动调整。":"")+
                                 (lib.requiresDataRecovery()?"原数据异常，将在应用内保留受损文件。":""),"确认恢复",
                                 ()->mutate(()->{
                                     synchronized(lib){
@@ -780,18 +839,57 @@ final class Studio extends Ui {
         }
     }
 
+    void logs(){
+        top("日志导出");
+        Diagnostics log=store.log;
+        LinearLayout status=tile(content);
+        TextView detail=note(status,"正在读取日志概况…");
+        store.submit(()->{
+            Diagnostics.Stats s=log.stats();
+            String last=s.nsLast==0?"暂无":new java.text.SimpleDateFormat("MM-dd HH:mm",Locale.getDefault()).format(new Date(s.nsLast));
+            String size=android.text.format.Formatter.formatFileSize(a,s.bytes);
+            ui.post(()->detail.setText(a.getString(R.string.log_status,size,s.sessions,last)));
+        },e->{if(!e.isEmpty())detail.setText(e);});
+        setting(status,"日志记录",log.enabled?"开启":"关闭",()->{
+            log.enabled=!log.enabled;options.edit().putBoolean("logging",log.enabled).apply();redraw();
+        });
+        setting(status,"详细性能诊断",log.verbose?"开启":"关闭",()->{
+            log.verbose=!log.verbose;options.edit().putBoolean("logDetails",log.verbose).apply();redraw();
+        });
+        note(status,"手机保存最近 7 天的记录，最多 20 MB。NS2 实时发送，断线不补传。详细诊断会增加网络请求。");
+        setting(status,"标记刚刚发生的问题","记录时间",()->{
+            if(!log.enabled){toast("请先开启日志记录");return;}
+            log.phone("phone","markProblem");toast("已标记当前时间");redraw();
+        });
+        heading(content,"导出到本机文件夹");
+        LinearLayout panel=tile(content);
+        int scope=limit(options.getInt("logScope",0),0,2);
+        setting(panel,"导出范围",Diagnostics.SCOPES[scope],()->choose("导出范围",Diagnostics.SCOPES,n->{
+            options.edit().putInt("logScope",n).apply();redraw();
+        }));
+        for(int i=0;i<3;i++){
+            int source=i;
+            setting(panel,new String[]{"导出双端日志","仅导出手机日志","仅导出 NS2 日志"}[i],"ZIP",
+                    ()->main.chooseExport(40+scope*3+source));
+        }
+        note(panel,"包括版本、设备型号、操作耗时、缓冲与错误摘要。排除书名、图像、文件路径、地址和凭据。不会自动上传。");
+        setting(panel,"清空日志","仅本机",()->confirm("清空全部日志？","不会影响阅读记录、书库或已经导出的文件。","确认清空",
+                ()->store.submit(log::clear,e->{toast(e.isEmpty()?"日志已清空":e);if(live()&&page.equals("logs"))redraw();}))).setTextColor(alert);
+    }
     void settings(){
         top("设置");
         LinearLayout read=tile(content);
         setting(read,"手机外观与阅读",CHOICES.get("theme")[lib.prefs("phone","").optInt("theme")],()->pref("phone",""));
         setting(read,"NS2 显示与阅读",CHOICES.get("theme")[lib.prefs("ns","").optInt("theme")],()->pref("ns",""));
         setting(read,"手柄按键映射","校准与动作",this::mapping);
+        setting(read,"阅读统计","查看与修改",()->times.open(""));
         setting(read,"首页模块","管理显示",this::modules);
         LinearLayout data=tile(content);
         setting(data,"书库管理","来源与扫描",()->go("sources"));
         setting(data,"阅读记录","查看全部",()->go("history"));
         setting(data,"我的书签","编辑备注",()->go("marks"));
         setting(data,"数据与备份","导入与恢复",()->go("data"));
+        setting(data,"日志导出","手机与 NS2 · ZIP",()->go("logs"));
         heading(content,"高级");
         LinearLayout advanced=tile(content);
         toggle(advanced,"打开应用时启动服务","autoStart",false);
@@ -799,11 +897,11 @@ final class Studio extends Ui {
                 .setMessage("让故事抵达另一块屏幕。\n\n本地优先的跨设备阅读应用。用手机管理私人书库，在手机或掌机上继续阅读。\n\n版本 "+LabServer.VERSION+"\n\n书架使用明文 HTTP，没有独立密码。请只在可信个人热点上开启，读完停止服务。").show());
     }
     void modules(){
-        String[] flags={"hero","recent","added"};
-        boolean[] now=new boolean[3];for(int i=0;i<3;i++)now[i]=options.getBoolean(flags[i],true);
-        dialog("显示首页模块").setMultiChoiceItems(new String[]{"继续阅读大卡片","最近阅读","最近添加"},now,(d,n,on)->now[n]=on)
+        String[] flags={"hero","recent","added","timeCard"};
+        boolean[] now=new boolean[flags.length];for(int i=0;i<flags.length;i++)now[i]=options.getBoolean(flags[i],true);
+        dialog("显示首页模块").setMultiChoiceItems(new String[]{"继续阅读大卡片","最近阅读","最近添加","今日阅读统计"},now,(d,n,on)->now[n]=on)
                 .setPositiveButton("应用",(d,n)->{
-                    for(int i=0;i<3;i++)options.edit().putBoolean(flags[i],now[i]).apply();
+                    for(int i=0;i<flags.length;i++)options.edit().putBoolean(flags[i],now[i]).apply();
                 }).show();
     }
     void toggle(LinearLayout l,String text,String key,boolean fallback){
@@ -827,11 +925,27 @@ final class Studio extends Ui {
         };
         dialog(name).setAdapter(choices,(d,i)->save.choose(i)).show();
     }
+    void saveReadingOption(PhoneStore.Work change){
+        store.submit(change,err->{
+            if(!live())return;
+            if(!err.isEmpty()){toast(err);return;}
+            if(page.equals("preferences")||page.equals("settings"))redraw();
+            if(ready&&seen!=lib.phoneGeneration)reload();
+        });
+    }
     void preferences(){
         String target=preferenceTarget,book=preferenceBook;
         boolean phone=target.equals("phone");
         top((phone?"手机":"NS2")+(book.isEmpty()?"偏好":" · 单本设置"));
         note(content,book.isEmpty()?"设置将用于当前设备。单本已设置的项目优先。":"仅修改这一本书。未修改的项目继续使用全局设置。");
+        if(!phone&&book.isEmpty()){
+            LinearLayout prefetch=tile(content);
+            setting(prefetch,"手机端双向预读",TimePanel.MODES[limit(lib.aheadMode,0,4)],()->
+                choose("手机端双向预读",TimePanel.MODES,i->{
+                    options.edit().putInt("aheadMode",i).apply();applyLocalOptions();redraw();
+                }));
+            note(prefetch,"手机渲染上下图带，NS2 在阅读期间临时接收相邻内容。关闭会同时停止两端预读。");
+        }
         JSONObject current=lib.prefs(target,book);
         LinearLayout box=null;
         for(String key:TITLES.keySet()){
@@ -859,15 +973,15 @@ final class Studio extends Ui {
             if(!book.isEmpty())label=(independent?"本书 · ":"跟随 · ")+label;
             String[] options=choices;
             setting(box,name,label,()->{
-                Pick save=n->mutate(()->lib.settings(target,book,obj(key,n),false),null);
+                Pick save=n->saveReadingOption(()->lib.settings(target,book,obj(key,n),false));
                 if(!phone&&key.equals("paper"))chooseBackground(name,options,value,save);
                 else if(options!=null)choose(name,options,save);
                 else{int[] range=RANGES.get(key);number(name,value,range[0],range[1],save);}
             });
-            if(independent)link(box,"让「"+name+"」跟随默认",()->mutate(()->lib.inherit(target,book,key),null));
+            if(independent)link(box,"让「"+name+"」跟随默认",()->saveReadingOption(()->lib.inherit(target,book,key)));
         }
         action(content,book.isEmpty()?"恢复本端默认值":"恢复跟随全局",false,()->confirm("重置偏好","仅重置当前范围，进度、按键校准和其他设备不受影响。","重置",
-                ()->mutate(()->lib.settings(target,book,obj(),true),null)));
+                ()->saveReadingOption(()->lib.settings(target,book,obj(),true))));
     }
     void mapping(){
         store.io.execute(()->{
@@ -909,7 +1023,7 @@ final class Studio extends Ui {
             String size=android.text.format.Formatter.formatFileSize(a,bytes(a.getFilesDir())+bytes(new File(a.getApplicationInfo().dataDir,"shared_prefs")));
             ui.post(()->storage.setText(a.getString(R.string.storage_usage,size)));
         });
-        note(files,"备份不含原书和目录授权。请另选书库来源外的导出文件夹。恢复前先重新授权相同来源。");
+        note(files,"进度备份包含阅读时间及手动调整。备份不含原书和目录授权。请另选书库来源外的导出文件夹。恢复前先重新授权相同来源。");
         for(boolean config:new boolean[]{false,true}){
             String label=config?"配置":"进度与书签";
             setting(files,"导出"+label,"JSON",()->main.chooseExport(config?33:32));
@@ -926,11 +1040,17 @@ final class Studio extends Ui {
         if(f.isFile())return f.length();long sum=0;File[] list=f.listFiles();
         if(list!=null)for(File item:list)sum+=bytes(item);return sum;
     }
-    static final List<String> FLAGS=Arrays.asList("directReader","hero","recent","added","list","autoStart");
+    void applyLocalOptions(){
+        lib.aheadMode=limit(options.getInt("aheadMode",2),0,4);
+        lib.time.pauseMinutes=options.getInt("pauseMinutes",5);
+        LabServer server=LabService.server;
+        if(server!=null&&server.hub!=null)server.hub.bands.clear();
+    }
+    static final List<String> FLAGS=Arrays.asList("directReader","hero","recent","added","timeCard","list","autoStart");
     void appendConfig(JSONObject out)throws Exception{
         JSONObject ui=obj();
         for(String f:FLAGS)if(options.contains(f))put(ui,f,options.getBoolean(f,false));
-        for(String f:new String[]{"port","proxyPort","proxyMode","proxyTarget","quickTarget","sort"})if(options.contains(f))put(ui,f,options.getInt(f,0));
+        for(String f:new String[]{"port","proxyPort","proxyMode","proxyTarget","quickTarget","sort","aheadMode","pauseMinutes"})if(options.contains(f))put(ui,f,options.getInt(f,0));
         put(out,"app",ui);put(out,"mapping",main.db.settings());
     }
     void validateConfig(JSONObject data)throws Exception{
@@ -943,7 +1063,8 @@ final class Studio extends Ui {
                 int value=ui.optInt(k,-1);
                 require(ui.opt(k) instanceof Number&&ui.optDouble(k)==value&&value>=0&&(
                         (k.equals("proxyMode")||k.equals("proxyTarget")||k.equals("quickTarget"))&&value<5||
-                        k.equals("sort")&&value<=2||
+                        (k.equals("sort")&&value<=2)||(k.equals("aheadMode")&&value<=4)||
+                        (k.equals("pauseMinutes")&&Arrays.asList(0,3,5,10,15).contains(value))||
                         (k.equals("port")||k.equals("proxyPort"))&&value>=1024&&value<=65535),"配置无效");
             }
         }
@@ -954,6 +1075,6 @@ final class Studio extends Ui {
         if(keys.length()>0)main.db.settings(keys);else main.db.resetSettings();
         SharedPreferences.Editor edit=options.edit();
         for(String k:keys(values))if(FLAGS.contains(k))edit.putBoolean(k,values.optBoolean(k));else edit.putInt(k,values.optInt(k));
-        edit.apply();sort=options.getInt("sort",0);list=options.getBoolean("list",false);
+        edit.apply();sort=options.getInt("sort",0);list=options.getBoolean("list",false);applyLocalOptions();
     }
 }

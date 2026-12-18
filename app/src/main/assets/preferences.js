@@ -2,7 +2,7 @@
 (function(S,D){
 'use strict';
 var el=S.el,btn=S.button,R=S.reader,panel=S.$('panel'),api=window.ReaderInput;
-var sections=['阅读方式','翻页与操作','画质与外观','连接与排查'];
+var sections=['阅读方式','翻页与操作','画质与外观','连接与排查','阅读统计','缓存'];
 var names={layout:'页面排列',direction:'哪边是下一页',repeat:'按住连翻',delay:'按住多久开始连翻',interval:'每隔多久翻一页',
     fit:'页面大小',order:'并排时先看哪边',spread:'原书已经拼好了吗',offset:'从哪页开始拼',crop:'裁掉白边',minimap:'位置小地图',
     theme:'NS2 主题',toolbar:'工具栏收起时间',folio:'页码',pixels:'最长边',jpeg:'压缩质量'};
@@ -94,7 +94,8 @@ function focused(){
     S.choose(b,panel);
     var container=section?nav:rows;
     var delta=b.offsetTop-container.scrollTop;
-    if(delta<3)container.scrollTop=b.offsetTop-5;
+    if(!section&&state.cat===5&&!state.stack.length&&state.index===0&&delta+b.offsetHeight<container.clientHeight)container.scrollTop=0;
+    else if(delta<3)container.scrollTop=b.offsetTop-5;
     else if(delta+b.offsetHeight>container.clientHeight-3)container.scrollTop=b.offsetTop+b.offsetHeight-container.clientHeight+5;
     tip.textContent=b.help||'向右查看选项，返回回到上一层。';
 }
@@ -258,19 +259,112 @@ function keys(edit){
 }
 function tools(){
     enter('更多排查工具',function(){
-        row('触摸诊断',S.touchReport.enabled()?'本次已开':'关闭','仅本次会话显示，退出阅读清除，不写入或上传。',function(){
+        row('触摸诊断',S.touchReport.enabled()?'本次已开':'关闭','仅本次显示，退出阅读清除。运行指标由手机日志设置控制。',function(){
             S.touchReport.enable(!S.touchReport.enabled());draw();
         },'touchReport');
+        row('连读性能诊断',S.diagnose?'本次已开':'关闭','开启后在阅读中采样，回到这里查看。离开网页后清除。',function(){
+            S.diagnose=!S.diagnose;S.performance=S.lastReadingPerf=S.lastRaster=null;draw(rows.scrollTop);
+        },'performance');
+        if(S.diagnose){
+            var perf=S.lastReadingPerf||S.performance,raster=S.lastRaster;
+            el('div',rows,'guide',perf?'手机服务命中 '+perf.hits+' / '+perf.requests+' · 采样时已备 '+perf.bands+' 带 · '+perf.kb+' KB · 最近渲染 '+perf.render+' ms':'等待手机数据');
+            if(raster)el('div',rows,'guide','最近图片加载 '+raster.load+' ms · 解码等待 '+raster.decode+' ms · 可见图带 '+(R.strip?R.strip.tiles.length:0));
+        }
         row('按键检测与原始记录','查看','仅显示本次输入。',inspectPad);
         row('全屏记录',ReaderScreen.active()?'网页全屏中':'未全屏',lastScreen||'尚未申请。系统栏需目视确认。',function(){S.toast(lastScreen||info.fullscreen,3500);});
         row('普通网页全屏',ReaderScreen.active()?'退出':'尝试','不请求收起导航界面。',function(){full(true,!ReaderScreen.active());});
         // Optional diagnostics are injected only by a separate build.
     });
 }
+function cacheOptions(){
+    rows.classList.add("cacheView");
+    var scan=S.cacheReport(false);
+    var summary=el('div',rows,'cacheSummary');
+    var status=el('div',summary,'cacheStatus');
+    el('b',status,'',scan.idle?'可清理 '+scan.idle+' 项':'没有闲置资源');
+    el('div',status,'',state.cacheMessage||(R.strip?'正在加载 '+scan.pending+' 项 · 已含在途预算':'书架封面离屏后自动释放'));
+    var total=el('div',summary,'cacheTotal');
+    el('strong',total,'',String(scan.active));el('span',total,'','项使用中');
+    function mb(n){return (n/1048576).toFixed(1);}
+    var sizes=el('div',rows,'bufferSizes');
+    el('span',sizes,'','图片估算 '+mb(scan.bytes)+' MiB');
+    el('span',sizes,'','预读 '+mb(scan.buffer.bytes)+' / '+mb(scan.budget)+' MiB');
+    var bar=el('div',rows,'bufferLevel');
+    el('div',bar,'').style.width=Math.min(100,scan.buffer.bytes*100/scan.budget)+'%';
+    var grid=el('div',rows,'cacheTable');
+    function entry(name,used,idle,cls){
+        var line=el('div',grid,cls||'cacheLine');
+        el('span',line,'',name);el('span',line,'',String(used));el('span',line,'',String(idle));
+    }
+    entry('资源类型','使用中','可清理','cacheLabels');
+    ['page','hd','cover','canvas'].forEach(function(k,i){
+        var part=scan.parts[k];
+        entry(['当前阅读画面','高清图层','书架封面','放大画布'][i],part.active,part.idle);
+        if(!i){
+            entry('上方预读',scan.buffer.up,'—');
+            entry('下方预读',scan.buffer.down,'—');
+        }
+    });
+    row('检测缓存','重新检测','正在加载 '+scan.pending+' 项，已计入对应资源。仅统计纸渡当前网页。',function(){
+        var info=S.cacheReport(false);
+        state.cacheMessage='检测完成 · '+(info.idle?'可手动释放闲置资源':'无需清理');
+        draw(rows.scrollTop);
+    },'cacheCheck');
+    if(R.strip)row('释放预读缓冲',scan.buffer.up+scan.buffer.down+scan.buffer.inflight+' 项','保留当前画面，继续滚动后再预读。',function(){
+        if(R.strip)R.strip.freeBuffer();
+        state.cacheMessage='已释放预读，滚动时自动恢复';draw(rows.scrollTop);
+    },'cacheRelease');
+    row('手动清理',scan.idle?scan.idle+' 项':'复查','仅释放已闲置的资源，保留当前页、高清图层、进度和手机数据。',function(){
+        enter('清理闲置资源？',function(){
+            row('取消','','保留当前状态。',back,'cacheCancel');
+            row('确认清理','清理后复查','不会清除当前阅读画面、书签、设置或手机数据。',function(){
+                var result=S.cacheReport(true),left=S.cacheReport(false).idle;
+                state.cacheMessage=(result.errors?'部分清理失败 · ':'')+'已释放 '+result.removed+' 项 · 复查剩余 '+left+' 项';
+                back();
+            },'cacheConfirm');
+        });
+    },'cacheClear');
+    el('div',rows,'cacheInfo','按解码像素估算，含预读在途预算。无法检测或清理主机内部缓存。');
+}
+function timeOptions(){
+    var owner=state,stats=owner.time;
+    function elapsed(sec){
+        var m=Math.floor(sec/60);
+        return m>=60?Math.floor(m/60)+' 小时 '+m%60+' 分':m?m+' 分钟':sec+' 秒';
+    }
+    function request(){
+        if(owner.fetching)return;
+        owner.fetching=true;owner.error='';
+        function done(result){
+            owner.fetching=false;
+            if(state!==owner||S.panel!=='settings')return;
+            if(result)owner.time=result;else owner.error='暂时无法读取，请检查手机连接';
+            if(state.cat===4)draw(rows.scrollTop);
+        }
+        S.call('time',{},done,function(){done(null);},5000);
+    }
+    if(!stats&&!owner.error)request();
+    row('手机端阅读记录',owner.fetching?'正在同步':'刷新','在手机「设置 → 阅读统计」中按作品、日期和设备修改时间。',request,'timeCheck');
+    if(owner.error)el('div',rows,'guide',owner.error);
+    if(!stats)return;
+    var summary=el('div',rows,'cacheSummary'),left=el('div',summary,'cacheStatus');
+    el('b',left,'','今日  '+elapsed(stats.today));
+    el('div',left,'','累计 '+elapsed(stats.total)+' · '+stats.days+' 个阅读日');
+    var right=el('div',summary,'cacheTotal');
+    el('strong',right,'',String(stats.streak));el('span',right,'','连续天数');
+    function line(label,value){
+        var entry=el('div',rows,'cacheLine');el('span',entry,'',label);el('span',entry,'',elapsed(value));
+    }
+    if(stats.current!==undefined)line('本书累计',stats.current);
+    line('本周',stats.week);line('本月',stats.month);line('手机',stats.phone);line('NS2',stats.ns);
+    el('div',rows,'cacheInfo','两端同时阅读的时段只计一次。手动补录的时长另计。');
+}
 function options(){
     var p=values(),k=state.cat,b=scope(),v=R.current&&S.item().vol;
     var strip=p.mode===2&&(!v||!v.pdf)||p.mode===0&&v&&v.strip;
     function sub(name,id,fn,tip){row(name,'›',tip||name,function(){enter(name,fn);},id);}
+    if(k===5){cacheOptions();return;}
+    if(k===4){timeOptions();return;}
     if(k===0){
         if(!strip)option('layout');
         option('rotation');
@@ -333,10 +427,10 @@ function draw(scroll){
     btn(top,'‹ 返回',back,'return');
     el('strong',top,'',narrow&&state.level?sections[state.cat]:'NS2 设置');
     if(book)el('span',top,'bookName',book.book.title+' · '+book.vol.caption);
-    var swap=btn(top,scope()?'只改这本书  ⇄':'NS2 默认设置'+(book?'  ⇄':''),function(){
+    var swap=btn(top,state.cat===5?'本次会话':state.cat===4?'手机记录':scope()?'只改这本书  ⇄':'NS2 默认设置'+(book?'  ⇄':''),function(){
         if(S.working||!book)return;
         state.global=!state.global;state.stack=[];state.index=0;state.level=1;capture=raw=null;draw();
-    },'scope');swap.disabled=!book;
+    },'scope');swap.disabled=!book||state.cat>=4;
     var body=el('div',panel,'prefBody');
     cats=[];list=[];nav=el('div',body,'prefNav');
     sections.forEach(function(name,i){
@@ -359,7 +453,7 @@ function draw(scroll){
     state.index=S.clamp(state.index,0,Math.max(0,list.length-1));
     tip=el('div',panel,'prefTip');
     var labels=S.labels||{};
-    el('div',panel,'prefFoot','↑ ↓ 选择     → 进入     '+(labels.ok||'点按')+' 确认     '+(labels.back||'返回')+' 上一级'+(book?'     ← 分类中切换范围':''));
+    el('div',panel,'prefFoot','↑ ↓ 选择     → 进入     '+(labels.ok||'点按')+' 确认     '+(labels.back||'返回')+' 上一级'+(book&&state.cat<4?'     ← 分类中切换范围':''));
     rows.scrollTop=scroll||0;focused();
 }
 function peek(){
@@ -395,5 +489,8 @@ function edge(src,down,t){
     if(raw)raw.textContent=(src+(down?' 按下':' 松开')+' · '+Math.round(t%100000)+'\n'+raw.textContent).slice(0,440);
 }
 S.preferences={enterReading:enterReading,leaveReading:leaveReading,open:open,key:key,closed:closed,display:display,edge:edge,capturing:function(){return !!(capture||raw);},calibrating:function(){return !!capture;}};
+S.listen(window,'pagehide',function(){
+    state=raw=capture=null;list=[];cats=[];
+});
 S.listen(window,'resize',function(){if(S.panel==='settings'&&!preview&&!capture&&!raw)draw(rows.scrollTop);});
 }(window.Shelf,document));

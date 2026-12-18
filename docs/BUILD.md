@@ -1,4 +1,4 @@
-# 从源码构建 1.5.0
+# 从源码构建 1.5.1
 
 工程使用 JDK 21、Gradle 8.9、Android Gradle Plugin 8.7.3、Android SDK 35 和 Build Tools 34.0.0。设置 JAVA_HOME、ANDROID_HOME，并将 JDK 的 bin 目录加入 PATH。首次使用 Wrapper 需要获取 Gradle 和构建依赖。离线时要事先备齐这些依赖，运行模拟测试还需要 Robolectric 对应的 Android 运行库。
 
@@ -20,7 +20,7 @@
 ```powershell
 .\scripts\build.ps1 -Check -Offline -VerifyUpgrade -GradlePath $gradle -TestHome $tools
 .\scripts\verify_release.ps1
-Get-FileHash -Algorithm SHA256 .\dist\PaperFerry-v1.5.0.apk
+Get-FileHash -Algorithm SHA256 .\dist\PaperFerry-v1.5.1.apk
 ```
 
 只有显式指定维护者选项才在脚本中选择历史本地调试签名身份。Release 保持不可调试。脚本检查包名、版本、权限、证书、签名方案和对齐，并输出 SHA-256。没有原签名身份请用通用构建。签名验证不包括连接设备或覆盖安装。

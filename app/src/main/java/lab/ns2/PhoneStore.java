@@ -29,7 +29,9 @@ final class PhoneStore {
     final Handler main=new Handler(Looper.getMainLooper());
     final ExecutorService io=Executors.newSingleThreadExecutor();
     final ExecutorService scan=Executors.newSingleThreadExecutor();
-    final ThreadPoolExecutor covers=new ThreadPoolExecutor(0,2,4,TimeUnit.SECONDS,new LinkedBlockingQueue<>(40));
+    final ThreadPoolExecutor covers=new ThreadPoolExecutor(2,2,4,TimeUnit.SECONDS,new LinkedBlockingQueue<>(40));
+    final CoverLoader artwork;
+    final Diagnostics log;
     final ExecutorService reads=Executors.newFixedThreadPool(2);
     private final Future<Library> opening;
     volatile Library library;
@@ -37,9 +39,15 @@ final class PhoneStore {
     volatile int totalFiles,changed;
     final AtomicBoolean checked=new AtomicBoolean(),scanning=new AtomicBoolean();
     PhoneStore(Context app){
+        covers.allowCoreThreadTimeOut(true);
+        log=LabService.records(app).log;
+        artwork=new CoverLoader(this,new File(app.getCacheDir(),"covers-v1"));
         resolver=app.getContentResolver();renderer=new AndroidEngine(resolver);
         opening=io.submit(()->{
             library=new Library(new File(app.getFilesDir(),"library"),renderer);
+            library.log=log;
+            library.aheadMode=app.getSharedPreferences("lab",0).getInt("aheadMode",2);
+            library.time.pauseMinutes=app.getSharedPreferences("lab",0).getInt("pauseMinutes",5);
             status=library.warning.isEmpty()?"已加载 "+library.index.books.size()+" 本":library.warning;
             return library;
         });
@@ -50,7 +58,7 @@ final class PhoneStore {
     void submit(Work task,Result done){
         io.execute(()->{
             try{task.run();main.post(()->done.finish(""));}
-            catch(Exception e){String msg=error(e);main.post(()->done.finish(msg));}
+            catch(Exception e){log.failure("phoneTask",e);String msg=error(e);main.post(()->done.finish(msg));}
         });
     }
     static String error(Throwable err){
@@ -184,7 +192,7 @@ final class PhoneStore {
                     status=totalFiles==0?"未找到支持的文件，请选择含 PDF、图片或 TXT 的文件夹":
                             "导入完成 · 书库共 "+lib.index.books.size()+" 本"+(errors>0?" · "+errors+" 个文件异常":"");
                 }
-            }catch(Exception e){msg=error(e);status=msg;}
+            }catch(Exception e){log.failure("scanError",e);msg=error(e);status=msg;}
             finally{scanning.set(false);}
             String report=msg;main.post(()->done.finish(report));
         });
@@ -204,7 +212,7 @@ final class PhoneStore {
         for(UriPermission p:resolver.getPersistedUriPermissions())if(p.isReadPermission()&&DocumentsContract.isTreeUri(p.getUri()))
             protectedTrees.add(p.getUri());
         String dest=destination(tree,protectedTrees);
-        require(file.matches("NS2-(config|progress|results|http|portal)-[0-9]+\\.(json|md|csv)"),"导出文件名无效");
+        require(file.matches("NS2-(config|progress|results|http|portal)-[0-9]+\\.(json|md|csv)")||file.matches("PaperFerry-Logs-[0-9]+\\.zip"),"导出文件名无效");
         Uri parent=DocumentsContract.buildDocumentUriUsingTree(tree,dest);
         Uri out=DocumentsContract.createDocument(resolver,parent,mime,file);
         if(out==null)throw new IOException("无法创建导出文件");

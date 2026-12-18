@@ -27,6 +27,7 @@ public final class MainActivity extends Activity {
         setTheme(R.style.Lab);
         super.onCreate(saved);
         prefs=getSharedPreferences("lab",0);db=LabService.records(this);
+        db.log.phone("phone","create","restore",saved!=null);
         studio=new Studio(this,saved);
         if(ServiceStatus.SHOW.equals(getIntent().getAction()))openService();
     }
@@ -36,8 +37,22 @@ public final class MainActivity extends Activity {
     }
     private void openService(){studio.tab("service");getIntent().setAction(null);}
     @Override protected void onSaveInstanceState(Bundle b){super.onSaveInstanceState(b);studio.save(b);}
-    @Override protected void onResume(){super.onResume();ui.post(tick);studio.resume();}
-    @Override protected void onPause(){ui.removeCallbacks(tick);super.onPause();}
+    @Override protected void onResume(){super.onResume();db.log.phone("phone","resume");ui.post(tick);studio.resume();}
+    @Override public void onWindowFocusChanged(boolean focus){
+        super.onWindowFocusChanged(focus);
+        if(focus&&studio!=null)studio.recoverCovers();
+    }
+    @Override public void onTrimMemory(int level){
+        super.onTrimMemory(level);
+        if(db!=null)db.log.phone("phone","trim","level",level);
+        // UI_HIDDEN is a normal app switch, not a low-memory signal.
+        if(studio!=null&&level>=TRIM_MEMORY_RUNNING_LOW&&level!=TRIM_MEMORY_UI_HIDDEN){
+            studio.store.artwork.clear();
+            LabServer server=LabService.server;
+            if(server!=null&&server.hub!=null)server.hub.bands.clear();
+        }
+    }
+    @Override protected void onPause(){db.log.phone("phone","pause");ui.removeCallbacks(tick);super.onPause();}
     @Override public void onBackPressed(){if(!studio.back())super.onBackPressed();}
     void launch(Intent intent){
         try{

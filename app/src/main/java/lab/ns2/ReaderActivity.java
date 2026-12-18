@@ -23,6 +23,9 @@ public final class ReaderActivity extends Activity {
     @Override public void onConfigurationChanged(Configuration config){
         super.onConfigurationChanged(config);reader.rotation();
     }
+    @Override public void onUserInteraction(){
+        super.onUserInteraction();if(reader!=null)reader.lastInput=SystemClock.elapsedRealtime();
+    }
     @Override public boolean dispatchKeyEvent(KeyEvent event){
         if(reader!=null&&reader.key(event))return true;
         return super.dispatchKeyEvent(event);
@@ -41,8 +44,8 @@ public final class ReaderActivity extends Activity {
     @Override public void onSaveInstanceState(Bundle b){
         if(reader!=null)reader.saveState(b);super.onSaveInstanceState(b);
     }
-    @Override protected void onPause(){reader.pause();super.onPause();}
-    @Override protected void onResume(){super.onResume();reader.resume();}
+    @Override protected void onPause(){reader.store.log.phone("phone","readerPause");reader.pause();super.onPause();}
+    @Override protected void onResume(){super.onResume();reader.store.log.phone("phone","readerResume");reader.resume();}
     @Override protected void onDestroy(){reader.destroy();super.onDestroy();}
 }
 
@@ -75,6 +78,7 @@ final class NativeReader extends Ui {
     long seq,order;
     Future<?> render;
     String operation="";
+    long lastInput=SystemClock.elapsedRealtime();
     boolean paused,locked,showing,disposed,preparing,conflictOpen,forcePrevious,holding,repeated;
     boolean crossing;
     final Runnable repeat=this::repeat;
@@ -129,9 +133,10 @@ final class NativeReader extends Ui {
         checkConflict=new Runnable(){
             public void run(){
                 if(!live()||paused||disposed)return;
+                timePulse(true);
                 if(session!=null&&!conflictOpen&&!preparing&&current.has("vol")&&!library.warning.isEmpty())
                     message(library.warning,false);
-                if(session!=null&&cropPanel==null&&!conflictOpen&&!preparing&&current.has("vol")&&session.conflict()!=null)
+                if(session!=null&&cropPanel==null&&!preparing&&current.has("vol"))
                     conflict(session.conflict());
                 ui.postDelayed(this,1400);
             }
@@ -202,10 +207,18 @@ final class NativeReader extends Ui {
                 Math.max(.02f,prefs.optInt("brightness")/100f);
         w.setAttributes(lp);
     }
+    void timePulse(boolean reading){
+        if(session==null||library==null)return;
+        String id=session.id,book=painted.optString("book");
+        boolean active=reading&&!disposed&&!paused&&a.hasWindowFocus()&&!showing&&!conflictOpen&&sheet==null&&cropPanel==null&&!book.isEmpty();
+        long idle=SystemClock.elapsedRealtime()-lastInput,now=System.currentTimeMillis();
+        store.io.execute(()->library.heartbeat(id,"phone",book,active,idle,now));
+    }
     void pause(){
+        timePulse(false);
         paused=true;pad.pause();interrupt();ui.removeCallbacks(checkConflict);paper.flush();paper.detail.clear();window();
     }
-    void resume(){paused=false;pad.resume();window();paper.detail.schedule();ui.removeCallbacks(checkConflict);ui.post(checkConflict);}
+    void resume(){lastInput=SystemClock.elapsedRealtime();paused=false;pad.resume();window();paper.detail.schedule();ui.removeCallbacks(checkConflict);ui.post(checkConflict);}
     void saveState(Bundle b){
         boolean presented=painted.has("vol");
         JSONObject pos=presented?painted:obj("vol",initial,"page",initialPage,"image",initialImage,"y",initialY);
@@ -277,6 +290,7 @@ final class NativeReader extends Ui {
                 Paper.Frame fresh=paper.build(plan,width,height,Math.max(width,height));
                 if(Thread.currentThread().isInterrupted()){fresh.discard();return;}
                 long decoded=SystemClock.elapsedRealtime()-started;
+                store.log.phone("performance","phoneRender","plan",planned,"decode",decoded-planned,"op",op);
                 ui.post(()->{
                     if(!live()||disposed||op!=seq||repeated&&!holding){fresh.discard();return;}
                     preparing=false;repeated=false;retry=null;crossing=false;
@@ -286,7 +300,8 @@ final class NativeReader extends Ui {
                     banner.setVisibility(View.GONE);
                     paper.install(fresh,refresh,()->{
                         if(!live()||disposed)return;
-                        if(!refresh||req.has("accept"))commit(plan,false,req.optLong("accept",-1));
+                        if(req.has("accept"))commit(plan,false,req.optLong("accept",-1),true);
+                        else if(!refresh)commit(plan,false,-1);
                         else commit(plan,true,-1);
                     });
                     number();window();
@@ -295,6 +310,7 @@ final class NativeReader extends Ui {
                         message(next.caption(),false);
                 });
             }catch(Exception e){
+                store.log.failure("readerLoad",e);
                 ui.post(()->{
                     if(!live()||disposed||op!=seq)return;
                     preparing=false;repeated=false;retry=req;retryRefresh=refresh;crossing=false;interrupt();
@@ -303,40 +319,57 @@ final class NativeReader extends Ui {
             }
         });
     }
-    void commit(JSONObject point,boolean refresh,long accept){
+    void commit(JSONObject point,boolean refresh,long accept){commit(point,refresh,accept,false);}
+    void commit(JSONObject point,boolean refresh,long accept,boolean follow){
         if(session==null||!point.has("seq"))return;
         JSONObject data=obj("order",++order,"seq",point.optLong("seq"),"page",point.optInt("page"),
                 "y",point.optDouble("y",0),"end",point.optBoolean("end"),"refresh",refresh);
         if(accept>=0)put(data,"accept",accept);
+        if(follow)put(data,"follow",true);
         String captured=operation;long start=SystemClock.elapsedRealtime();
         store.io.execute(()->{
             try{
                 JSONObject saved=session.display(data);
                 ui.post(()->{
                     if(!live()||disposed)return;
-                    if(saved.optBoolean("conflict"))conflict(saved);
+                    if(data.optLong("order")==order)timePulse(true);
+                    if(saved.optBoolean("conflict")&&data.optLong("order")==order)conflict(saved);
                     else if(data.optLong("order")==order)failedPoint=null;
                 });
-            }catch(Exception e){ui.post(()->{
+            }catch(Exception e){store.log.failure("readerSave",e);ui.post(()->{
                 if(live()&&!disposed&&data.optLong("order")==order){failedPoint=point;message("进度保存失败 · 点此重试",true);}
             });}
         });
     }
+    long ignoredRevision=-1,offeredRevision=-1;
+    boolean bothChanged;
     void conflict(JSONObject change){
-        if(change==null||conflictOpen||paused||disposed||!live()||sheet!=null||cropPanel!=null)return;
+        if(change==null||paused||disposed||!live()||preparing||cropPanel!=null)return;
+        long rev=change.optLong("rev");
+        boolean local=change.optBoolean("conflict");
+        if(!local&&rev==ignoredRevision)return;
+        if(conflictOpen){
+            if(rev<=offeredRevision||sheet==null)return;
+            sheet.dismiss();
+        }else{
+            if(sheet!=null)return;
+            bothChanged=false;
+        }
+        bothChanged|=local;
+        offeredRevision=rev;
         if(showing)toolbar(false);
         interrupt();conflictOpen=true;
         JSONObject p=object(change,"last");
-        long rev=change.optLong("rev");Catalog.Volume v=library.index.volumes.get(p.optString("vol"));
-        String text=v==null?"阅读记录已更改":(p.optString("device").equals("ns")?"NS2":"手机")+"已读至 "+v.edition.name+" · "+v.caption()+" · 第 "+p.optInt("page")+" 页";
-        ReaderSheet dialog=new ReaderSheet(this,"发现另一端的新进度",false);
-        note(dialog.body,text);
+        Catalog.Volume v=library.index.volumes.get(p.optString("vol"));
+        ReaderSheet dialog=new ReaderSheet(this,bothChanged?"两端都更改了进度":"发现另一端的新进度",false);
+        note(dialog.body,v==null?"阅读记录已更改":(p.optString("device").equals("ns")?"NS2":"手机")+"已读至 "+v.edition.name+" · "+v.caption()+" · 第 "+p.optInt("page")+" 页");
         if(v!=null)dialog.action("跳到新进度",true,()->{
             conflictOpen=false;
             JSONObject req=request(v.id,p.optInt("page"));
             put(req,"y",p.optDouble("y",0));put(req,"image",p.optString("image"));put(req,"accept",rev);load(req,false);
         });
-        dialog.action("留在当前页",v==null,()->{conflictOpen=false;commit(current,false,rev);});
+        dialog.action("忽略",v==null,()->{conflictOpen=false;ignoredRevision=rev;});
+        if(bothChanged)dialog.action("用当前页覆盖",false,()->{conflictOpen=false;commit(current,false,rev);});
     }
 
     int queued;

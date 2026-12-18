@@ -18,7 +18,10 @@ final class Library {
     final Engine engine;
     volatile Catalog index=new Catalog(Collections.emptyList());
     private volatile JSONObject data=obj();
-    volatile long generation;
+    volatile long generation,phoneGeneration;
+    volatile int aheadMode=2;
+    final ReadingTime time=new ReadingTime();
+    volatile Diagnostics log=Diagnostics.OFF;
     // Only a commit to the same current book and volume may reuse bound phone views.
     volatile long structure;
     private String foregroundVolume="";
@@ -44,6 +47,7 @@ final class Library {
                 for(String device:Arrays.asList("phone","ns"))validate(object(r,device),device.equals("phone"),true);
             }
             data=realign(existing,index,false);
+            if(data.has("readingTime"))time.replace(ReadingTime.parse(data.optJSONArray("readingTime")));
         }
         catch(Exception invalid){locked=true;warning="阅读数据异常，已保护旧文件，请从备份恢复";}
     }
@@ -78,7 +82,7 @@ final class Library {
         Catalog next=new Catalog(sources);
         JSONObject aligned=locked?data:realign(data,next,false);
         write("index.json",obj("sources",Catalog.serialize(sources)));
-        index=next;foregroundVolume="";structure++;generation++;
+        index=next;foregroundVolume="";structure++;phoneGeneration=++generation;
         // The index carries old ownership, so an interrupted second write can
         // be replayed safely on startup without moving a bookmark twice.
         if(aligned!=data){
@@ -189,7 +193,12 @@ final class Library {
         if(volume==null||!volume.equals(foregroundVolume))structure++;
         if(volume!=null)foregroundVolume=volume;
         else foregroundVolume="";
-        generation++;
+        phoneGeneration=++generation;
+    }
+    // Reading preferences affect web sync, but do not invalidate native book cards.
+    private void savePreferences(JSONObject next)throws IOException{
+        require(!locked,"阅读数据受保护，请先恢复备份");
+        write("shelf.json",next);data=next;generation++;
     }
     JSONObject record(String book){return object(object(data,"books"),book);}
     boolean enabled(String id){return index.books.containsKey(id)&&!record(id).optBoolean("removed");}
@@ -215,7 +224,7 @@ final class Library {
         JSONObject next=copy(data);
         JSONObject scope=book.isEmpty()?next:ensure(ensure(next,"books"),book);
         if(reset)scope.remove(device);
-        merge(ensure(scope,device),fields);save(next);
+        merge(ensure(scope,device),fields);savePreferences(next);
         if(device.equals("ns")&&book.isEmpty()&&prefs("ns","").optInt("resume")!=0)resumeEpoch++;
         if(device.equals("ns"))preferenceVersion++;
     }
@@ -230,7 +239,7 @@ final class Library {
             require(ReaderSession.VIEW_KEYS.contains(k)&&!fields.has(k),"无效的继承项");
             scope.remove(k);
         }
-        merge(scope,fields);save(next);preferenceVersion++;
+        merge(scope,fields);savePreferences(next);preferenceVersion++;
         return obj("version",preferenceVersion,"custom",copy(scope),"prefs",prefs("ns",book));
     }
     synchronized void inherit(String device,String id,String key)throws IOException{
@@ -238,7 +247,7 @@ final class Library {
                 ("ns".equals(device)?!PHONE_ONLY.contains(key):"phone".equals(device)&&!NS_ONLY.contains(key)),"无法恢复该项");
         JSONObject next=copy(data);
         object(object(object(next,"books"),id),device).remove(key);
-        save(next);
+        savePreferences(next);
         if(device.equals("ns"))preferenceVersion++;
     }
     /** Resolve inserted images for display without changing the saved revision or backup. */
@@ -399,6 +408,11 @@ final class Library {
             require(step==current.optLong("step")&&samePlace(current,point),"操作已过期");
             return obj("saved",true,"rev",revision(id),"position",current);
         }
+        // A second reader acknowledging a displayed position must not become
+        // its author. Keep the original revision, timestamp and recovery receipt.
+        if(current.optLong("rev",-1)==revision(id)&&v.edition.id.equals(current.optString("edition"))
+                &&samePlace(current,point)&&current.optInt("total")==point.optInt("total"))
+            return obj("saved",true,"unchanged",true,"rev",revision(id),"position",current);
         if(base!=revision(id)&&!own)
             return obj("conflict",true,"rev",revision(id),"last",current);
         JSONObject next=copy(data);
@@ -429,7 +443,33 @@ final class Library {
         return structure;
     }
     synchronized JSONObject currentPoint(){return foregroundVolume.isEmpty()?obj():last(volume(foregroundVolume).edition.book.id);}
+    // Time has its own revision. A heartbeat must never reload covers or publish a page turn.
+    synchronized void heartbeat(String session,String device,String book,boolean active,long idle,long now){
+        if(locked||retired.contains(session))return;
+        boolean was=time.tracking(session);
+        boolean save=time.beat(session,device,book,now,active&&enabled(book),idle);
+        boolean tracking=time.tracking(session);
+        if(was!=tracking&&log.enabled)log.event(device,"time",tracking?"start":"pause",
+                "client",log.alias(session),"overlap",tracking&&time.overlapping(now));
+        if(save){
+            try{persistTime(now);}
+            catch(IOException err){log.failure("timeWriteError",err);warning="阅读时间暂未保存，请检查手机可用空间";}
+        }
+    }
+    private void persistTime(long now)throws IOException{
+        JSONObject next=copy(data);put(next,"readingTime",time.export());
+        write("shelf.json",next);data=next;time.saved(now);
+    }
+    synchronized void editTime(String book,String device,java.time.LocalDate day,int seconds)throws IOException{
+        require(!locked&&enabled(book),"书籍不可用");
+        ReadingTime next=ReadingTime.parse(time.export());
+        next.edit(book,device,day,seconds);
+        JSONObject state=copy(data);put(state,"readingTime",next.export());
+        write("shelf.json",state);data=state;time.replace(next);
+        log.phone("time",seconds<0?"undo":"edit","device",device);
+    }
     synchronized void retire(String session){
+        heartbeat(session,"ns","",false,0,System.currentTimeMillis());
         retired.add(session);if(retired.size()>256)retired.remove(retired.iterator().next());
     }
     /** Missing volumes are retained until explicit relinking. */
@@ -523,6 +563,7 @@ final class Library {
         }
         JSONObject out=obj("format","NS2-Reader/1","kind",config?"config":"progress","books",books);
         if(config){put(out,"phone",object(data,"phone"));put(out,"ns",object(data,"ns"));}
+        else if(data.has("readingTime")||time.dirty)put(out,"readingTime",time.export());
         return copy(out);
     }
     private static void subset(JSONObject j,List<String> allowed){
@@ -576,7 +617,8 @@ final class Library {
     synchronized int restore(JSONObject input,boolean config,boolean apply)throws IOException{
         require("NS2-Reader/1".equals(input.optString("format"))&&
                 (config?"config":"progress").equals(input.optString("kind"))&&input.optJSONObject("books")!=null,"备份类型或格式不匹配");
-        subset(input,config?Arrays.asList("format","kind","books","ns","phone","app","mapping"):Arrays.asList("format","kind","books"));
+        subset(input,config?Arrays.asList("format","kind","books","ns","phone","app","mapping"):Arrays.asList("format","kind","books","readingTime"));
+        ReadingTime restored=!config&&input.has("readingTime")?ReadingTime.parse(input.optJSONArray("readingTime")):null;
         input=realign(input,index,true);
         JSONObject next=copy(data),all=ensure(next,"books"),books=object(input,"books");
         if(config)for(String target:new String[]{"ns","phone"}){
@@ -632,11 +674,13 @@ final class Library {
         }
         put(next,"counter",counter);
         if(apply){
+            if(restored!=null)put(next,"readingTime",restored.export());
             if(locked){
                 protect("shelf.json");
-                write("shelf.json",next);data=next;locked=false;foregroundVolume="";structure++;generation++;
+                write("shelf.json",next);data=next;locked=false;foregroundVolume="";structure++;phoneGeneration=++generation;
                 warning=indexLocked?"请重新关联来源":"";
             }else save(next);
+            if(restored!=null)time.replace(restored);
             if(config){preferenceVersion++;resumeEpoch++;}
         }
         return ids.size();

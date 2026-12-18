@@ -27,7 +27,22 @@ public class PublicReaderTest {
             shadowOf(Looper.getMainLooper()).idle();
             assertNotNull(a.getWindow().getDecorView());
             assertEquals("lab.ns2.browser",a.getPackageName());
-            assertEquals("1.5.0+15",LabServer.VERSION);
+            assertEquals("1.5.1+18",LabServer.VERSION);
+            assertNull(LabService.server);
+        }
+    }
+    @Test public void connectionHelpWorksWithServiceStopped() {
+        try(org.robolectric.android.controller.ActivityController<MainActivity> c=Robolectric.buildActivity(MainActivity.class).setup()){
+            Studio ui=c.get().studio;
+            ui.tab("service");
+            android.view.View guide=ImportTest.find(ui.content,"连接指南与常见问题");
+            assertNotNull(guide);
+            assertTrue(((android.view.View)guide.getParent()).performClick());
+            assertNotNull(ImportTest.find(ui.content,"刚打开就提示「无法使用该功能」"));
+            assertNotNull(ImportTest.find(ui.content,"2　打开 Nintendo eShop，等商店页面加载后退出。"));
+            assertNotNull(ImportTest.find(ui.content,"阅读约 20 分钟后窗口关闭"));
+            assertTrue(ImportTest.find(ui.content,"返回服务").performClick());
+            assertNotNull(ImportTest.find(ui.content,"运行自检"));
             assertNull(LabService.server);
         }
     }
