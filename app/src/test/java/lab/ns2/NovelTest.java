@@ -154,6 +154,31 @@ public class NovelTest {
             assertThrows(IllegalArgumentException.class,()->Fiction.style(obj("size",9999)));
         }
     }
+    @Test public void leftShrinksRightEnlargesOnUpgradeAndReset()throws Exception{
+        String[] labels=CHOICES.get("zoomOrder");
+        assertEquals("左缩小·右放大",labels[db.prefs("ns","").getInt("zoomOrder")]);
+        JSONObject old=db.backup(true);
+        old.getJSONObject("ns").put("shoulders",1).put("zoomOrder",0).put("stripZoom",80);
+        db.restore(old,true,true);
+        assertEquals(1,db.prefs("ns","").getInt("zoomOrder"));
+        assertEquals(80,db.prefs("ns","").getInt("stripZoom"));
+        assertEquals(0,old.getJSONObject("ns").getInt("zoomOrder"));
+        db.settings("ns","",obj("zoomOrder",0),false);
+        JSONObject reversed=db.backup(true);
+        Library reopened=new Library(root,db.engine);
+        assertEquals("左放大·右缩小",labels[reopened.prefs("ns","").getInt("zoomOrder")]);
+        reopened.settings("ns","",obj(),true);
+        assertEquals(1,reopened.prefs("ns","").getInt("zoomOrder"));
+        reopened.restore(reversed,true,true);
+        assertEquals(0,reopened.prefs("ns","").getInt("zoomOrder"));
+        File shelf=new File(root,"shelf.json");
+        JSONObject legacy=new JSONObject(new String(Files.readAllBytes(shelf.toPath()),UTF_8));
+        legacy.remove("zoomOrderVersion");
+        Files.write(shelf.toPath(),legacy.toString().getBytes(UTF_8));
+        Library upgraded=new Library(root,db.engine);
+        assertEquals(1,upgraded.prefs("ns","").getInt("zoomOrder"));
+        assertEquals(80,upgraded.prefs("ns","").getInt("stripZoom"));
+    }
     @Test public void continuousZoomAndNewShouldersAreNSOnly()throws Exception{
         String id=v.edition.book.id;
         long rev=db.revision(id);

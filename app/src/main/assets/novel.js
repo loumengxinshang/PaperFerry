@@ -1597,7 +1597,7 @@ function make(volume,begin,receipt){
     function keyHint(){
         var map=S.shoulders(S.prefs.shoulders),labels=['L','R','ZL','ZR'],text=[];
         map.forEach(function(action,i){
-            var caption={out:'减小',in:'放大',prev:'上页',next:'下页',left:'向左',right:'向右'}[action];
+            var caption={out:'缩小',in:'放大',prev:'上页',next:'下页',left:'向左',right:'向右'}[action];
             if(caption)text.push(labels[i]+caption);
         });
         return text.join(' · ')||'沿用原键位';
@@ -1837,7 +1837,7 @@ function make(volume,begin,receipt){
             link('应用新版推荐设置',function(){
                 var initial=defaults();
                 'size theme day ink nightInk inkVersion'.split(' ').forEach(function(field){prefs[field]=initial[field];});
-                changed();if(ns)saveShoulders(1,0);else notify('已应用推荐字号、纸色和文字浓度');
+                changed();if(ns)saveShoulders(1,1);else notify('已应用推荐字号、纸色和文字浓度');
             },ns?'含全局肩键':'保留其他设置');
             link('恢复本端默认排版',function(){
                 var initial=defaults();
@@ -2035,7 +2035,10 @@ function make(volume,begin,receipt){
         if(logical==='Minus')action='bookmark';
         if(panel){
             if(panel==='image'&&viewer){
-                if(logical==='L'||logical==='R')viewer.zoom(logical==='L'?1:-1);
+                if(logical==='L'||logical==='R'){
+                    var zoom=ns?S.zoomPair():['out','in'];
+                    viewer.zoom(zoom[logical==='L'?0:1]==='in'?1:-1);
+                }
                 else if(action==='in'||action==='out')viewer.zoom(action==='in'?1:-1);
                 else if(action==='left'||action==='right')viewer.pan(action==='left'?-72:72,0);
                 else if(action==='up'||action==='down')viewer.pan(0,action==='up'?-72:72);

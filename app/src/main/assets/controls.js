@@ -7,10 +7,14 @@ var cfg,legacy,analogAt=0,quickAt=0,presses={},scrollKey=null,drag=null,ignoreMo
 var pollTimer,seq=0,pollLimited=false,busy=false,command=null,timeout,ackPending=null;
 var recoveryTimer,recoveryPoint,recoveryAttempt=0,lostAt=0,lostCause='',recoveryBusy=false;
 var deflected=false,centerStick=false,driver=-1,navAxis='';
+function zoomPair(){
+    return S.prefs.zoomOrder===0?['in','out']:['out','in'];
+}
+S.zoomPair=zoomPair;
 function shoulders(preset){
     var original=['L','R','ZL','ZR'].map(function(n){return cfg?cfg.keys[n].action:'none';});
     if(!preset)return original;
-    var turn=['prev','next'],zoom=S.prefs.zoomOrder?['out','in']:['in','out'];
+    var turn=['prev','next'],zoom=zoomPair();
     [0,2].forEach(function(i){
         var pair=original.slice(i,i+2),key=pair.join(' ');
         if(/^(prev next|next prev|left right|right left)$/.test(key))turn=pair;

@@ -57,6 +57,7 @@ final class Reading {
         choice("shoulders","翻页肩键","沿用原键位 ZL/ZR L/R");
         put(DEFAULTS,"shoulders",1);
         choice("zoomOrder","缩放肩键顺序","左放大·右缩小 左缩小·右放大");
+        put(DEFAULTS,"zoomOrder",1); // Keep the saved indices. L decreases, R increases.
         choice("zoomHold","漫画长按缩放键","连续缩放 临时放大");
         range("stripZoom","上下连读默认缩放",100,50,400,10);
         choice("rotation","旋转","正常 顺时针90° 逆时针90°");

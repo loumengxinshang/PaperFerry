@@ -2,7 +2,7 @@
 
 [下载已发布的 2.0.4](https://github.com/loumengxinshang/PaperFerry/releases/tag/v2.0.4) · [校验安装包](#校验安装包) · [更新记录](../CHANGELOG.md)
 
-复建 2.0.7 本地测试版时使用随包源码或对应提交。应用 ID 为 `lab.ns2.browser`，版本名为 `2.0.7`，版本码为 `27`。最低 Android 8.0（API 26），目标 API 35。
+复建 2.0.7 本地测试版时使用随包源码或对应提交。应用 ID 为 `lab.ns2.browser`，版本名为 `2.0.7`，本次肩键修订的版本码为 `28`。最低 Android 8.0（API 26），目标 API 35。
 
 工程使用 JDK 21、Gradle 8.9、Android Gradle Plugin 8.7.3、Android SDK 35 和 Build Tools 34.0.0。设置 JAVA_HOME、ANDROID_HOME，并将 JDK 的 bin 目录加入 PATH。首次使用 Wrapper 需要获取 Gradle 和构建依赖。离线时要事先备齐这些依赖，运行模拟测试还需要 Robolectric 对应的 Android 运行库。
 

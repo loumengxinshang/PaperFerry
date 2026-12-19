@@ -1036,7 +1036,7 @@ final class Studio extends Ui {
             if(phone&&key.equals("layout"))choices=Arrays.copyOf(choices,4);
             if(!phone&&key.equals("theme"))choices=Arrays.copyOf(choices,2);
             if(!phone&&key.equals("windowNotice"))note(box,"按打开书架约 20 分钟估算，每个窗口提醒一次，实际关闭时间由主机决定。");
-            if(!phone&&key.equals("shoulders"))note(box,"漫画和小说共用。另一组肩键用于画面缩放或调整字号。沿用原键位可恢复自定义分工。");
+            if(!phone&&key.equals("shoulders"))note(box,"默认 ZL / ZR 翻页，L 缩小、R 放大。漫画调倍率，小说调字号。沿用原键位可恢复自定义分工。");
             if(!phone&&key.equals("fullscreen"))note(box,"整个 NS2 · 进入阅读时申请全屏，浏览器可能需要点按。");
             int value=current.optInt(key);
             String name=TITLES.get(key),label=choices==null?Integer.toString(value):choices[value];

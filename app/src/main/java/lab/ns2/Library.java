@@ -47,10 +47,18 @@ final class Library {
                 JSONObject r=object(object(existing,"books"),book);
                 for(String device:Arrays.asList("phone","ns"))validate(object(r,device),device.equals("phone"),true);
             }
+            migrateZoomOrder(object(existing,"ns"),existing);
+            put(existing,"zoomOrderVersion",1);
             data=realign(existing,index,false);
             if(data.has("readingTime"))time.replace(ReadingTime.parse(data.optJSONArray("readingTime")));
         }
         catch(Exception invalid){locked=true;warning="阅读数据异常，已保护旧文件，请从备份恢复";}
+    }
+    private static void migrateZoomOrder(JSONObject ns,JSONObject source){
+        // The old recommended preset wrote 0 explicitly. Only migrate old presets,
+        // leaving calibrated keys and subsequent manual reversals intact.
+        if(!source.has("zoomOrderVersion")&&ns.optInt("shoulders",1)!=0&&ns.optInt("zoomOrder",-1)==0)
+            ns.remove("zoomOrder");
     }
     boolean requiresIndexRecovery(){return indexLocked;}
     boolean requiresDataRecovery(){return locked;}
@@ -611,6 +619,7 @@ final class Library {
         }
         JSONObject out=obj("format","NS2-Reader/1","kind",config?"config":"progress","books",books);
         if(config){
+            if(object(data,"ns").optInt("zoomOrder",-1)==0)put(out,"zoomOrderVersion",1);
             for(String target:Arrays.asList("phone","ns","novel-phone","novel-ns")){
                 if(!target.startsWith("novel-")||data.has(target))put(out,target,object(data,target));
             }
@@ -688,13 +697,16 @@ final class Library {
     synchronized int restore(JSONObject input,boolean config,boolean apply)throws IOException{
         require("NS2-Reader/1".equals(input.optString("format"))&&
                 (config?"config":"progress").equals(input.optString("kind"))&&input.optJSONObject("books")!=null,"备份类型或格式不匹配");
-        subset(input,config?Arrays.asList("format","kind","books","ns","phone","app","mapping","novel-phone","novel-ns"):Arrays.asList("format","kind","books","readingTime","novelMarkVersion"));
+        subset(input,config?Arrays.asList("format","kind","books","ns","phone","app","mapping","novel-phone","novel-ns","zoomOrderVersion"):Arrays.asList("format","kind","books","readingTime","novelMarkVersion"));
         ReadingTime restored=!config&&input.has("readingTime")?ReadingTime.parse(input.optJSONArray("readingTime")):null;
         input=realign(input,index,true);
         JSONObject next=copy(data),all=ensure(next,"books"),books=object(input,"books");
         if(config)for(String target:new String[]{"ns","phone"}){
             require(input.optJSONObject(target)!=null,"缺少配置");
-            JSONObject settings=object(input,target);validate(settings,target.equals("phone"),false);put(next,target,settings);
+            JSONObject settings=copy(object(input,target));
+            validate(settings,target.equals("phone"),false);
+            if(target.equals("ns"))migrateZoomOrder(settings,input);
+            put(next,target,settings);
             if(input.has("novel-"+target)){
                 require(input.optJSONObject("novel-"+target)!=null,"小说排版格式无效");
                 put(next,"novel-"+target,Fiction.style(object(input,"novel-"+target)));
