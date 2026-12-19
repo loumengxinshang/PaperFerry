@@ -33,7 +33,7 @@ function make(volume,begin,receipt){
     var prefs,turning=false,saveBusy=false,queued=null,unsent=null,other=null,ignored=-1,closing=false;
     var direction=1,pre={},inflight=null,prefetch=true,renderId=0,panel='',selected=0,last=Date.now(),lastAxis=0;
     var timer,noticeTimer,scrollTimer,sizeTimer,resize,touch=null,suppressTap=0;
-    var scroll=false,columns=1,gap=0,stride=0,width=0,page=0,pages=1,anchors=[],pictures=[];
+    var scroll=false,columns=1,gap=0,stride=0,width=0,page=0,pages=1,pictures=[];
     var ns=!!S,root=el('section',d.body);root.id='pn';root.className=ns?'pn-console':'pn-mobile';
     root.setAttribute('aria-label','小说阅读器');
     var paper=el('div',root,'pn-paper'),title=el('div',paper,'pn-running','正在打开…');
@@ -54,7 +54,6 @@ function make(volume,begin,receipt){
         send:'M8 17H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2h-4M12 21V9m-4 4 4-4 4 4',
         toc:'M3 5h1m4 0h13M3 12h1m4 0h13M3 19h1m4 0h13',
         bookmarks:'M4 5h11v16l-5.5-4L4 21ZM9 2h10v14',
-        progress:'M20.5 12A8.5 8.5 0 1 1 12 3.5M12 12l7-7M12 1v4M19 12h4',
         light:'M17 12a5 5 0 1 1-10 0 5 5 0 1 1 10 0ZM12 1v2m0 18v2M1 12h2m18 0h2M4 4l1.5 1.5m13 13L20 20M4 20l1.5-1.5m13-13L20 4',
         type:'M2 19 8 4l6 15M4.4 14h7.2M16 11q6-3 6 2v6m0-5q-7-1-6 3.5.8 3.4 6-.5',
         full:'M3 9V3h6M15 3h6v6M3 15v6h6m6 0h6v-6',left:'M14 6l-6 6 6 6',right:'M9 6l6 6-6 6',
@@ -77,12 +76,12 @@ function make(volume,begin,receipt){
     tool(head,'more','更多设置',function(){options('more');});
     var short=el('div',foot,'pn-short'),trail=btn(short,'返回原位置',undo,'pn-undo');
     var counter=el('span',short),prev=btn(short,'上一章',function(){chapter(-1);});
+    var chapterCount=el('span',counter),previewName=el('span',counter,'pn-preview'),ratio=el('span',counter);
     var quick=el('input',short,'pn-slider'),next=btn(short,'下一章',function(){chapter(1);});
     quick.type='range';quick.setAttribute('aria-label','全书进度');
     var rowTools=el('div',foot,'pn-tools');
     tool(rowTools,'toc','目录',toc,true);
     tool(rowTools,'bookmarks','书签',bookmarks,true);
-    tool(rowTools,'progress','进度',progress,true);
     tool(rowTools,'light',ns?'背景':'亮度',function(){options('light');},true);
     tool(rowTools,'type',ns?'排版':'字体',function(){options('type');},true);
     if(ns){
@@ -157,7 +156,7 @@ function make(volume,begin,receipt){
         prefs.line=Math.round(prefs.leading/10);
         styleDirty=true;clearTimeout(styleTimer);styleTimer=setTimeout(flushStyle,240);
         appearance();
-        if(key&&/^(theme|ink|nightInk|light|dark|follow|speed|motion|reverse|zone|left|volume|awake|pinch|ahead|immersive)$/.test(key))return;
+        if(key&&/^(theme|light|dark|follow|speed|motion|reverse|zone|left|volume|awake|pinch|ahead|immersive)$/.test(key))return;
         if(!layoutFrame){
             layoutFrame=true;tick(function(){layoutFrame=false;if(active()&&part&&shown&&!turning)layout();});
         }
@@ -184,7 +183,7 @@ function make(volume,begin,receipt){
     root.addEventListener('click',touchNow,true);
     function finishReceipt(success){if(receipt){var done=receipt;receipt=null;done(success);}}
     function trim(){
-        pre={};
+        dropStage();pre={};
         if(inflight&&inflight.cancel)inflight.cancel();
         inflight=null;want=0;
         if(scroll&&flow&&flow.parentNode&&active())surround();
@@ -196,7 +195,7 @@ function make(volume,begin,receipt){
         w.removeEventListener('resize',resize);
         d.removeEventListener('visibilitychange',visibility);
         if(root.parentNode)root.parentNode.removeChild(root);
-        clear(root);part=info=other=null;anchors=[];pictures=[];callbacks={};
+        clear(root);part=info=other=null;pictures=[];callbacks={};
         clearTimeout(styleTimer);clearTimeout(jumpTimer);clearTimeout(watchDog);
         d.removeEventListener('fullscreenchange',resize);
         d.removeEventListener('webkitfullscreenchange',resize);
@@ -254,7 +253,7 @@ function make(volume,begin,receipt){
             if(r.prefs.line&&!r.prefs.leading)prefs.leading=r.prefs.line*10;
             prefs.font=0;prefs[isNight()?'night':'day']=prefs.theme;
             name.textContent=r.title;loading.hidden=true;
-            seekSlider(quick,counter);clock();appearance();
+            seekSlider(quick);clock();appearance();
             shown=false;turning=false;
             go(r.part,r.offset);
             if(r.changed)notify('文件已更新，已定位到原章节开头');
@@ -269,7 +268,7 @@ function make(volume,begin,receipt){
         call('state',{active:visibleState(),idle:Math.max(0,Date.now()-last)},function(r){
             if(prefetch!==r.prefetch){
                 prefetch=r.prefetch;
-                if(prefetch)warm();else if(inflight&&inflight.demand)pre={};else trim();
+                if(prefetch)warm();else if(inflight&&inflight.demand){dropStage();pre={};}else trim();
             }
             if(base!==rev||r.rev<=rev||r.rev===ignored||saveBusy||r.mine||!r.last||!r.last.vol)return;
             other=r;if(!panel&&visibleState())conflict();
@@ -324,7 +323,9 @@ function make(volume,begin,receipt){
     }
     function cost(b){return b.text.length*2+b.marks.length*48+256;}
     function warm(){
-        if(!active()||!visibleState()||!part||inflight||closing)return;
+        if(!active()||!visibleState()||!part||closing)return;
+        planPages();
+        if(inflight)return;
         var order=targets(),bytes=0,demand=want;want=0;
         if(!prefetch||!prefs.ahead){
             if(!demand||!scroll)return;
@@ -356,16 +357,30 @@ function make(volume,begin,receipt){
         turning=true;clearTimeout(scrollTimer);scrollTimer=null;
         function render(b){
             if(!active())return;
-            var old=part;
-            if(old)snapshot();
+            var old=part,ready=stage&&stage._book===b&&
+                (where===-1||!where||where===b.start)&&canStage();
+            if(old&&old!==b)snapshot(true);
+            else finishTurn();
             if(old&&old.index!==b.index)pre[old.index]=old;
             part=b;delete pre[index];turning=false;
             var order=targets();
             Object.keys(pre).forEach(function(k){if(order.indexOf(+k)<0||!prefetch||!prefs.ahead)delete pre[k];});
             offset=where===-1?b.start+b.text.length-1:clamp(where||0,b.start,b.start+b.text.length-1);
-            title.textContent=b.title;shown=false;layout();
+            shown=false;
+            if(ready){
+                // The block is already laid out at the current viewport size.
+                var node=stage;stage=null;dropStage();renderId++;
+                if(flow.parentNode===win)win.removeChild(flow);
+                node.classList.remove('pn-staged');node.removeAttribute('aria-hidden');
+                useFrame(node);pages=node._pages;page=where===-1?pages-1:0;
+                position();collectImages();
+                if(where===-1)offset=node._last;
+                status();
+            }else{
+                layout();
+                if(where===-1){offset=firstVisible();status();}
+            }
             if(old&&!scroll)animate(direction);
-            if(where===-1){offset=firstVisible();status();}
             var id=renderId;
             tick(function(){
                 if(!active()||id!==renderId)return;
@@ -411,11 +426,12 @@ function make(volume,begin,receipt){
         if(para&&part.start+text.length<part.size&&text.charAt(text.length-1)!=='\n')para.style.marginBottom='0';
         flow.appendChild(frag);
     }
-    function glyph(i){
-        var l=0,h=anchors.length-1;
-        while(l<h){var m=(l+h)>>1;if(anchors[m].hi<=i)l=m+1;else h=m;}
-        var a=anchors[l];if(!a)return 0;
-        var box,origin=flow.getBoundingClientRect();
+    function glyph(i,node){
+        node=node||flow;
+        var points=node._anchors,l=0,h=points.length-1;
+        while(l<h){var m=(l+h)>>1;if(points[m].hi<=i)l=m+1;else h=m;}
+        var a=points[l];if(!a)return 0;
+        var box,origin=node.getBoundingClientRect();
         if(a.node.nodeType===3){
             var n=clamp(i,a.lo,a.hi-1)-a.lo,r=d.createRange();
             r.setStart(a.node,n);r.setEnd(a.node,n+1);
@@ -423,20 +439,22 @@ function make(volume,begin,receipt){
         }else box=a.node.getBoundingClientRect();
         return scroll?box.top-origin.top:Math.floor((box.left-origin.left+gap/2)/stride);
     }
-    function firstVisible(){
-        var needle=scroll?win.scrollTop-flow.offsetTop:page,lo=0,hi=part.text.length-1;
-        if(needle<=0||!anchors.length)return part.start;
+    function firstVisible(at,node){
+        node=node||flow;
+        var b=node._book,needle=scroll?win.scrollTop-flow.offsetTop:(at===undefined?page:at);
+        var lo=0,hi=b.text.length-1;
+        if(needle<=0||!node._anchors.length)return b.start;
         while(lo<hi){
             var mid=(lo+hi)>>1;
-            if(glyph(mid)<needle-.5)lo=mid+1;else hi=mid;
+            if(glyph(mid,node)<needle-.5)lo=mid+1;else hi=mid;
         }
-        while(lo<part.text.length-1&&part.text.charAt(lo)==='\n')lo++;
-        if(lo&&/[\udc00-\udfff]/.test(part.text.charAt(lo)))lo--;
-        return part.start+lo;
+        while(lo<b.text.length-1&&b.text.charAt(lo)==='\n')lo++;
+        if(lo&&/[\udc00-\udfff]/.test(b.text.charAt(lo)))lo--;
+        return b.start+lo;
     }
     var loadingImage=false,scrollTarget=-1,pendingDisplay=false;
     function illustrations(){
-        if(!active()||!pictures.length||paused||d.hidden)return;
+        if(!active()||!pictures.length||paused||d.hidden||slide)return;
         var view=win.getBoundingClientRect(),target=null;
         pictures.forEach(function(img){
             var box=img.getBoundingClientRect();
@@ -465,7 +483,8 @@ function make(volume,begin,receipt){
         title.textContent=part.title;place.textContent=pc+'%';
         title.style.visibility=offset===0&&part.text.indexOf(part.title)===0?'hidden':'';
         if(!dragging){
-            counter.textContent=(part.chapter+1)+' / '+info.chapters+' 章 · '+pc+'%';
+            chapterCount.textContent=(part.chapter+1)+' / '+info.chapters+' 章';
+            previewName.textContent='';ratio.textContent=pc+'%';
             sliderValue(quick,absolute(),Math.max(1,info.length-1));
         }
         prev.disabled=part.chapter===0;next.disabled=part.chapter===info.chapters-1;
@@ -480,13 +499,14 @@ function make(volume,begin,receipt){
         build(node,b);return node;
     }
     function useFrame(node){
-        flow=node;part=node._book;anchors=node._anchors;
+        flow=node;part=node._book;
     }
     function collectImages(){
         pictures=Array.prototype.slice.call(win.querySelectorAll('.pn-figure'));
     }
     function layout(){
         if(!part)return;
+        dropStage();
         scrollFrame=false;
         if(shown)finishTurn();
         renderId++;clearTimeout(scrollTimer);scrollTimer=null;
@@ -529,7 +549,47 @@ function make(volume,begin,receipt){
             pendingY=-1;surround();pendingY=Math.max(0,point-2);
             restoreY();
         }else{win.scrollTop=0;page=clamp(point,0,pages-1);position();}
-        collectImages();status();
+        collectImages();status();planPages();
+    }
+    // The next columns in this block already exist. Resolve their text
+    // anchors between turns and lay out only ONE nearby block at an edge.
+    // That node borrows the same object as pre[], never a fourth block.
+    var stage=null,starts={},prepTimer=0;
+    function dropStage(){
+        clearTimeout(prepTimer);prepTimer=0;starts={};
+        if(stage&&stage.parentNode)stage.parentNode.removeChild(stage);
+        stage=null;
+    }
+    function canStage(){
+        return !scroll&&prefs.motion===1&&prefetch&&prefs.ahead&&!paused&&!d.hidden;
+    }
+    function planPages(){
+        if(!part||!canStage()||!visibleState()||prepTimer||closing)return;
+        prepTimer=setTimeout(function(){
+            prepTimer=0;
+            if(!active()||!part||!canStage()||!visibleState()||closing)return;
+            var keep={},edge=0;
+            [direction,direction*2,-direction].forEach(function(delta){
+                var target=page+delta;
+                if(target>=0&&target<pages){
+                    keep[target]=starts[target]===undefined?firstVisible(target):starts[target];
+                }else if(!edge){
+                    var side=delta<0?-1:1,neighbor=part.index+side;
+                    if(neighbor>=0&&neighbor<info.parts)edge=side;
+                }
+            });
+            starts=keep;
+            var b=edge&&pre[part.index+edge];
+            if(stage&&stage._book!==b){win.removeChild(stage);stage=null;}
+            if(!b||stage)return;
+            stage=frameFor(b);stage.classList.add('pn-staged');
+            stage.setAttribute('aria-hidden','true');
+            stage.style.cssText=flow.style.cssText;stage.style.transform='none';
+            win.appendChild(stage);
+            stage._pages=Math.max(1,Math.ceil((stage.scrollWidth+gap-1)/stride));
+            stage._last=firstVisible(stage._pages-1,stage);
+            if(edge<0)stage.style.transform='translateX('+(-stride*(stage._pages-1))+'px)';
+        },40);
     }
     // Anchoring the current block lets the browser scroll across both ends
     // while we add and drop neighbours outside the viewport.
@@ -614,27 +674,46 @@ function make(volume,begin,receipt){
             });
         }
     };
-    var outgoing=null;
+    var outgoing=null,slide=null;
     function finishTurn(){
         clearTimeout(watchDog);
+        if(slide){slide.onfinish=null;slide.cancel();slide=null;}
         if(outgoing&&outgoing.parentNode)outgoing.parentNode.removeChild(outgoing);
         outgoing=null;
-        if(win._anim){win._anim.cancel();win._anim=null;}
+        if(win._anim){win._anim.onfinish=null;win._anim.cancel();win._anim=null;}
     }
-    function snapshot(){
+    function snapshot(replace){
         finishTurn();
         if(scroll||!prefs.motion||!win.animate||!shown||!flow||!flow.parentNode)return;
-        // Copy only the outgoing visible viewport for the lifetime of one
-        // transition. No canvas raster, network request or stored page bitmap.
+        // A block change can transfer the live frame, including its images.
+        // Only the cover effect within a block needs a separate copy.
         outgoing=win.cloneNode(false);
         outgoing.className+=' pn-outgoing';
         outgoing.setAttribute('aria-hidden','true');
-        var content=flow.cloneNode(true);
+        var content=replace?flow:flow.cloneNode(true);
         outgoing.appendChild(content);paper.insertBefore(outgoing,win);
+    }
+    function slideTime(){return ns&&prefs.speed===2?94:165;}
+    function shiftPage(dir){
+        var from=flow.style.transform;
+        if(prefs.motion===2)snapshot(false);else finishTurn();
+        page+=dir;
+        offset=starts[page]===undefined?firstVisible():starts[page];
+        position();
+        if(prefs.motion===1&&flow.animate){
+            // Slide the existing columns together inside the clipped window.
+            // No cloned chapter or per-frame JS layout on the key press.
+            slide=flow.animate([{transform:from},{transform:flow.style.transform}],
+                {duration:slideTime(),easing:'cubic-bezier(.22,.64,.26,1)'});
+            function complete(){finishTurn();illustrations();}
+            slide.onfinish=complete;
+            watchDog=setTimeout(complete,230);
+        }else animate(dir);
+        status();save();warm();
     }
     function animate(dir){
         if(!outgoing||scroll)return;
-        var x=dir*width,options={duration:prefs.motion===1?175:155,easing:'cubic-bezier(.22,.64,.26,1)'};
+        var x=dir*width,options={duration:prefs.motion===1?slideTime():155,easing:'cubic-bezier(.22,.64,.26,1)'};
         function move(node,a,b){
             return node.animate([{transform:'translateX('+a+'px)'},{transform:'translateX('+b+'px)'}],options);
         }
@@ -654,7 +733,7 @@ function make(volume,begin,receipt){
             }
             approach(dir);
         }else if(page+dir>=0&&page+dir<pages){
-            snapshot();page+=dir;position();offset=firstVisible();status();animate(dir);save();warm();return;
+            shiftPage(dir);return;
         }
         if(scroll){
             var edge=(dir>0?win.lastChild:win.firstChild)._book;
@@ -695,7 +774,7 @@ function make(volume,begin,receipt){
         }
     }
     function closePanel(){
-        route++;clearTimeout(jumpTimer);directory=null;dragging=false;nav=null;
+        route++;clearTimeout(jumpTimer);jumpTimer=0;directory=null;dragging=false;nav=null;
         panel='';bars.hidden=layer.hidden=true;clear(sheet);selected=0;nativeOptions();
         if(active()&&part){status();warm();}
     }
@@ -706,7 +785,7 @@ function make(volume,begin,receipt){
         call('marks',{},function(r){info.marks=r.marks;showFlag();});
     }
     function dialog(k,label){
-        flushScroll();route++;clearTimeout(jumpTimer);directory=null;nav=null;
+        flushScroll();route++;clearTimeout(jumpTimer);jumpTimer=0;directory=null;dragging=false;nav=null;
         panel=k;bars.hidden=true;selected=menuMemory[k]||0;clear(sheet);
         sheet.className='pn-sheet pn-'+k;layer.hidden=false;layer.setAttribute('data-mode',k);nativeOptions();
         var row=el('div',sheet,'pn-caption');
@@ -804,7 +883,7 @@ function make(volume,begin,receipt){
         scrub.setAttribute('aria-label','快速定位章节');
         scrub.oninput=function(){move(+scrub.value);};
         var state=directory={ids:[],rows:{},pages:{},wanted:{},cursor:-1,top:false};
-        var currentChapter=part.chapter,height=ns?56:51,groupMap={},group=-1;
+        var currentChapter=part.chapter,height=ns?Math.max(60,Math.ceil(paper.clientHeight*.091)):51,groupMap={},group=-1;
         (info.groups||[]).forEach(function(i){groupMap[i]=true;});
         for(var i=0;i<info.chapters;i++){
             if(groupMap[i])group=i;
@@ -892,42 +971,57 @@ function make(volume,begin,receipt){
         input.max=max;input.value=clamp(value,0,max);
         input.style.setProperty('--fraction',((value-input.min)*100/(max-input.min||1))+'%');
     }
-    function seekSlider(input,label){
+    function seekSlider(input){
         input.min=0;input.step=1;
         sliderValue(input,part?absolute():0,Math.max(1,info.length-1));
+        // Keep the range independent of label length. Coalesce drag samples,
+        // including a continuous drag without a pause between input events.
+        var pending=false;
+        function sample(){
+            jumpTimer=0;
+            if(!dragging||pending||panel!=='bar')return;
+            var x=+input.value,n=route;
+            pending=true;
+            function received(r){
+                pending=false;
+                if(!dragging||panel!=='bar')return;
+                if(n===route&&r){
+                    chapterCount.textContent=(r.chapter+1)+' / '+info.chapters+' 章';
+                    previewName.textContent=r.title;
+                }
+                if(n!==route||x!==+input.value)queueSample();
+            }
+            call('position',{absolute:Math.min(info.length-1,x)},received,function(){received(null);});
+        }
+        function queueSample(){
+            if(!pending&&!jumpTimer)jumpTimer=setTimeout(sample,70);
+        }
         function preview(){
-            dragging=true;var x=+input.value,n=++route;
+            if(panel!=='bar')return;
+            if(!dragging){dragging=true;route++;}
+            var x=+input.value;
             sliderValue(input,x,+input.max);
-            label.textContent=(x*100/+input.max).toFixed(1)+'%';
-            clearTimeout(jumpTimer);jumpTimer=setTimeout(function(){
-                call('position',{absolute:Math.min(info.length-1,x)},function(r){
-                    if(route===n)label.textContent=r.title+' · '+(x*100/+input.max).toFixed(1)+'%';
-                });
-            },100);
+            ratio.textContent=(x*100/+input.max).toFixed(1)+'%';
+            queueSample();
+        }
+        function cancel(){
+            clearTimeout(jumpTimer);jumpTimer=0;dragging=false;route++;status();
         }
         function commit(){
-            clearTimeout(jumpTimer);dragging=false;var n=++route;
+            if(panel!=='bar'||!dragging)return;
+            // A new drag must supersede a slow response from this release.
+            dragging=false;clearTimeout(jumpTimer);jumpTimer=0;var n=++route;
             call('position',{absolute:Math.min(info.length-1,+input.value)},function(r){
                 if(route===n)jump(r.part,r.offset);
-            });
+            },function(msg){if(route===n){cancel();notify(msg);}});
         }
         input.oninput=preview;input.onchange=commit;
-        input.ontouchcancel=function(){dragging=false;route++;status();};
+        input.ontouchcancel=input.onpointercancel=cancel;
         input.setAttribute('data-control','seek');
         input._adjust=function(dir){
             input.value=clamp(+input.value+dir*Math.max(1,Math.floor(info.length/200)),0,+input.max);preview();
         };
         input._confirm=commit;
-    }
-    function progress(){
-        dialog('progress','阅读进度');
-        var p=el('div',sheet,'pn-progress-text',part.title+' · '+percent()+'%');
-        var slider=el('input',sheet,'pn-slider');slider.type='range';slider.setAttribute('aria-label','跳转进度');seekSlider(slider,p);
-        var row=el('div',sheet,'pn-row pn-split');
-        btn(row,'上一章',function(){chapter(-1);}).disabled=!part.chapter;
-        btn(row,'下一章',function(){chapter(1);}).disabled=part.chapter===info.chapters-1;
-        if(historyPoint)btn(sheet,'返回原位置',undo,'pn-action');
-        selected=1;
     }
     var categories=['type','light','layout','controls','display','more'];
     var labels={type:'字体排版',light:ns?'阅读背景':'亮度与背景',layout:'页面布局',controls:'翻页操作',display:'屏幕显示',more:'更多设置',fine:'精细排版',encoding:'TXT 编码'};
@@ -949,6 +1043,7 @@ function make(volume,begin,receipt){
                 prefs[isNight()?'dark':'light']=value;prefs.follow=0;
             }else if(key==='ink')prefs[isNight()?'nightInk':'ink']=value;
             else prefs[key]=value;
+            if(key==='motion')dropStage();
             if(key==='ahead'){
                 if(!value&&(!inflight||!inflight.demand))trim();
                 else warm();
@@ -1186,7 +1281,7 @@ function make(volume,begin,receipt){
         if(paused||d.hidden){
             finishTurn();axisAt=0;
             flushScroll();if(styleDirty)flushStyle();
-            if(!inflight||!inflight.demand)trim();else pre={};
+            if(!inflight||!inflight.demand)trim();else{dropStage();pre={};}
             if(scroll&&part)surround();
             pictures.forEach(function(img){img.removeAttribute('src');img._seen=false;});
         }else{touchNow();if(pendingDisplay){pendingDisplay=false;save();}warm();illustrations();}
