@@ -348,6 +348,10 @@ final class LabServer implements Closeable {
         }
         void route()throws Exception{
             if(method.equals("POST")){post();return;}
+            if(path.equals("/api/reader")){
+                if(!session.equals(h("x-lab")))throw conflict(h("x-lab").isEmpty()?"missingSession":"staleSession");
+                json(db.settings());return;
+            }
             if(path.equals("/leaf")){leaf();return;}
             if(path.equals("/basic")){
                 if(hub==null)throw new Bad(409);
@@ -423,7 +427,7 @@ final class LabServer implements Closeable {
             }
         }
         void post()throws Exception{
-            if(!path.equals("/api/shelf"))throw new Bad(404);
+            if(!path.equals("/api/shelf")&&!path.equals("/api/reader"))throw new Bad(404);
             if(!session.equals(h("x-lab")))throw conflict(h("x-lab").isEmpty()?"missingSession":"staleSession");
             if(!h("content-length").matches("[0-9]{1,9}"))throw new Bad(411);
             int len=Integer.parseInt(h("content-length"));if(len>65536)throw new Bad(413);
@@ -442,6 +446,10 @@ final class LabServer implements Closeable {
             }
             if(depth!=0||quoted)throw new Bad(400);
             JSONObject data=new JSONObject(body);
+            if(path.equals("/api/reader")){
+                db.settings(data);
+                json(obj("saved",true));return;
+            }
             if(path.equals("/api/shelf")){
                 if(hub==null)throw conflict("hubUnavailable");
                 String op=data.optString("op");

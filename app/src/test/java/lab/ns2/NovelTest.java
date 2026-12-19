@@ -160,6 +160,29 @@ public class NovelTest {
         assertEquals(90,db.prefs("ns",id).getInt("stripZoom"));
         assertEquals(rev,db.revision(id));
     }
+    @Test public void controllerMappingRoundTripKeepsSystemButtonsReserved()throws Exception{
+        Records store=new Records(root);
+        JSONObject keys=obj();
+        for(String name:"L R ZL ZR Up Right Down Left A B X Y Plus Minus L3 R3 StickLeft StickRight StickUp StickDown Other".split(" "))
+            keys.put(name,obj("key","","pad","","action","none","confirmed",false));
+        keys.put("L",obj("key","","pad","b4","action","in","confirmed",true));
+        keys.put("A",obj("key","k65","pad","b0","action","next","confirmed",true));
+        keys.put("Other",obj("key","k89","pad","b3","action","next","confirmed",true));
+        JSONObject settings=obj("device","cf05","repeat",true,"delay",500,"interval",250,"keys",keys);
+        store.settings(settings);
+        JSONObject saved=new Records(root).settings().getJSONObject("keys");
+        assertEquals("in",saved.getJSONObject("L").getString("action"));
+        assertTrue(saved.getJSONObject("L").getBoolean("confirmed"));
+        for(String name:new String[]{"A","B","X","Y"}){
+            assertEquals("none",saved.getJSONObject(name).getString("action"));
+            assertFalse(saved.getJSONObject(name).getBoolean("confirmed"));
+        }
+        assertEquals("",saved.getJSONObject("Other").getString("key"));
+        assertEquals("",saved.getJSONObject("Other").getString("pad"));
+        keys.getJSONObject("R").put("pad","b4");
+        assertThrows(LabServer.Bad.class,()->store.settings(settings));
+        assertEquals("in",store.settings().getJSONObject("keys").getJSONObject("L").getString("action"));
+    }
     @Test public void independentNovelDisplayOptions()throws Exception{
         JSONObject settings=Fiction.style(obj("size",32,"nightFollow",0,"remaining",1,"vertical",0,
                 "inkVersion",1,"swipeLight",1,"animation",2,"lite",0));
