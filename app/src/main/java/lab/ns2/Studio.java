@@ -55,7 +55,7 @@ final class Studio extends Ui {
         if(text!=null&&!description(point).contentEquals(text.getText()))text.setText(description(point));
         if(heroProgress!=null&&text!=null)heroProgress.setProgress(percentage(point));
         if(volumeProgress!=null&&id(v).equals(volumeProgress.getTag()))
-            volumeProgress.setText(a.getString(R.string.volume_progress,v.optString("caption"),place(point),percentage(point)));
+            volumeProgress.setText(point.has("offset")?place(point):a.getString(R.string.volume_progress,v.optString("caption"),place(point),percentage(point)));
         return true;
     }
     TextView scanState;
@@ -298,10 +298,12 @@ final class Studio extends Ui {
     static String title(JSONObject book){return book.optString("title");}
     static JSONObject last(JSONObject b){return object(b,"last");}
     static String place(JSONObject last){
+        if(last.has("offset"))return "第 "+last.optInt("page")+" / "+last.optInt("total")+" 章 · "+last.optInt("percent")+"%";
         return last.length()==0?"尚未阅读":last.optInt("page")+" / "+last.optInt("total")+" 页";
     }
     String description(JSONObject point){
         Catalog.Volume v=lib.index.volumes.get(point.optString("vol"));
+        if(v!=null&&v.edition.book.novel)return v.edition.name+" · "+place(point);
         return (v==null?"原卷待定位":point.optBoolean("missing")?"原图待定位":v.edition.name+" · "+v.caption())+" · "+place(point);
     }
     List<JSONObject> sorted(int mode){
@@ -350,7 +352,7 @@ final class Studio extends Ui {
         heading(content,"快捷操作");
         pair(content,"管理书库",()->go("sources"),"遥控 NS2",()->go("remote"));
     }
-    int percentage(JSONObject p){return (int)Math.min(100,Math.round(100.0*p.optInt("page")/Math.max(1,p.optInt("total"))));}
+    int percentage(JSONObject p){if(p.has("offset"))return p.optInt("percent");return (int)Math.min(100,Math.round(100.0*p.optInt("page")/Math.max(1,p.optInt("total"))));}
     void rail(String title,List<JSONObject> items,boolean recent){
         LinearLayout head=group(content,true,4);
         flex(heading(head,title));link(head,"查看全部",()->go(recent?"history":"added"));
@@ -426,6 +428,10 @@ final class Studio extends Ui {
     void read(JSONObject point){
         Catalog.Volume v=lib.index.volumes.get(point.optString("vol"));
         if(v==null||!v.available()){toast("原卷不可用，请重新授权或定位");go("sources");return;}
+        if(v.edition.book.novel){
+            a.startActivity(new Intent(a,NovelActivity.class).putExtra("vol",v.id).putExtra("begin",point.optBoolean("begin")));
+            return;
+        }
         if(v.ordinal(point.optString("image"),1)<1){toast("原图片已移走，请重新定位");go("sources");return;}
         Intent intent=new Intent(a,ReaderActivity.class).putExtra("vol",v.id).putExtra("page",point.optInt("page"))
                 .putExtra("y",point.optDouble("y",0)).putExtra("image",point.optString("image"))
@@ -543,7 +549,7 @@ final class Studio extends Ui {
             LinearLayout info=group(cell,false,0);if(list)flex(info);
             TextView label=line(info,(chosen?"✓  ":"")+title(b),list?16:14,chosen?accent:fg);
             if(chosen){label.setBackground(round(tint,9));padding(label,4,3);}
-            if(list)progressText.put(id(b),note(info,b.optBoolean("novel")?"TXT · 已建立索引":last(b).length()>0?description(last(b)):"未读"));
+            if(list)progressText.put(id(b),note(info,last(b).length()>0?description(last(b)):b.optBoolean("novel")?"小说 · 未读":"未读"));
             click(cell,()->{
                 if(!batch){open(b);return;}
                 if(!selected.remove(id(b)))selected.add(id(b));displayBooks();
@@ -589,9 +595,18 @@ final class Studio extends Ui {
         destination=large;large.setTransitionName("book-"+id);
         space(panel,0,13);label(panel,title(b),23,fg,true).setGravity(Gravity.CENTER);
         String format=current.optString("format"),editionName=ed.optString("name");
-        note(panel,novel?"小说 · TXT · 已建索引":"漫画  ·  "+editionName+"  ·  "+vols.size()+" 卷"+
+        note(panel,novel?"小说 · "+format:"漫画  ·  "+editionName+"  ·  "+vols.size()+" 卷"+
                 (editionName.contains(format)?"":"  ·  "+format)).setGravity(Gravity.CENTER);
-        if(!novel){
+        if(novel){
+            JSONObject target=progress.length()>0?progress:obj("vol",id(current),"page",1);
+            volumeProgress=note(panel,place(progress));volumeProgress.setTag(id(current));volumeProgress.setGravity(Gravity.CENTER);
+            space(panel,0,8);
+            action(panel,progress.length()>0?"继续阅读":"开始阅读",true,()->read(target)).setEnabled(current.optBoolean("available"));
+            space(panel,0,6);
+            pair(panel,"从头开始",()->read(obj("vol",id(current),"begin",true)),"推送至 NS2",()->services.push(target));
+            setting(panel,"本书阅读统计",TimePanel.duration(lib.time.summary(id,java.time.LocalDate.now()).total),()->times.open(id));
+            if(!current.optString("issue").isEmpty())note(panel,current.optString("issue"));
+        }else{
             if(lost)note(panel,"上次版本已不可用，请手动选定版本后再开始阅读。").setTextColor(alert);
             boolean blocked=lost||ed.optBoolean("missing")||!current.optBoolean("available");
             if(!lost&&blocked){
@@ -729,7 +744,7 @@ final class Studio extends Ui {
         top("书库管理");
         LinearLayout box=tile(content);
         label(box,"只读访问",18,fg,true);
-        note(box,"选择专用书籍文件夹，自动识别漫画、版本和卷册。TXT 仅建立索引。");
+        note(box,"选择专用书籍文件夹，自动识别漫画、版本和卷册。支持 TXT 和无加密 EPUB 小说。");
         action(box,"导入文件夹",true,this::importFolder);space(box,0,8);
         pair(box,"增量检查",()->scan(null,false),"完整扫描",()->scan(null,true));
         scanState=note(box,store.status);
@@ -780,7 +795,7 @@ final class Studio extends Ui {
         switch(mode){
             case "categories":return "按分类整理";
             case "comic":return "仅漫画";
-            case "text":return "仅 TXT";
+            case "text":return "仅小说（TXT / EPUB）";
             case "book":return "单本作品";
             case "versions":return "按子目录分版本";
             case "mixed":return "混合书架";
@@ -1008,10 +1023,10 @@ final class Studio extends Ui {
     void mapping(JSONObject config){
         JSONObject keys=object(config,"keys");
         if(keys.length()==0){
-            dialog("手柄映射").setMessage("十字方向与 4–7 为默认候选。请在 NS2 的设置中打开按键校准，采集真实通道后在此修改。未校准的实体面键不预设绑定。").show();
+            dialog("手柄映射").setMessage("十字方向与 4–7 为默认候选。请在 NS2 的设置中打开按键校准，采集真实通道后在此修改。A、B、X、Y 由系统保留。").show();
             return;
         }
-        List<String> names=keys(keys);Collections.sort(names);
+        List<String> names=keys(keys);names.removeIf(n->n.matches("[ABXY]"));Collections.sort(names);
         List<String> labels=new ArrayList<>();
         for(String name:names){
             JSONObject entry=object(keys,name);

@@ -16,7 +16,32 @@ final class AndroidEngine implements Engine {
     final long pixelLimit=Math.min(5000000L,Math.max(1000000L,Runtime.getRuntime().maxMemory()/56));
     private final Semaphore work=new Semaphore(2,true);
     private final Semaphore pdfFiles=new Semaphore(2,true);
-    AndroidEngine(ContentResolver resolver){this.resolver=resolver;}
+    private final File cache;
+    AndroidEngine(ContentResolver resolver){this(resolver,null);}
+    AndroidEngine(ContentResolver resolver,File cache){this.resolver=resolver;this.cache=cache;}
+    @Override public File privateCache(File root){return cache==null?root:cache;}
+    @Override public InputStream text(Volume volume)throws IOException{
+        Uri uri=Uri.parse(volume.entry(1).uri);
+        if(!"content".equals(uri.getScheme()))throw new FileNotFoundException();
+        InputStream stream=resolver.openInputStream(uri);
+        if(stream==null)throw new FileNotFoundException();
+        return stream;
+    }
+    @Override public byte[] illustration(byte[] data)throws IOException{
+        BitmapFactory.Options opts=new BitmapFactory.Options();
+        opts.inJustDecodeBounds=true;BitmapFactory.decodeByteArray(data,0,data.length,opts);
+        if(opts.outWidth<1||opts.outHeight<1||opts.outWidth>32768||opts.outHeight>32768)throw new IOException("插图不可用");
+        int size=1;
+        while(Math.max(opts.outWidth,opts.outHeight)>1280*size)size*=2;
+        opts.inJustDecodeBounds=false;opts.inSampleSize=size;
+        Bitmap b=BitmapFactory.decodeByteArray(data,0,data.length,opts);
+        if(b==null)throw new IOException("插图解码失败");
+        try{
+            ByteArrayOutputStream out=new ByteArrayOutputStream();
+            if(!b.compress(Bitmap.CompressFormat.JPEG,84,out))throw new IOException("插图处理失败");
+            return out.toByteArray();
+        }finally{b.recycle();}
+    }
     private ParcelFileDescriptor file(Entry e)throws IOException{
         Uri uri=Uri.parse(e.uri);
         if(!"content".equals(uri.getScheme()))throw new FileNotFoundException();

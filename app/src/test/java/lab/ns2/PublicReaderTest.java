@@ -27,7 +27,7 @@ public class PublicReaderTest {
             shadowOf(Looper.getMainLooper()).idle();
             assertNotNull(a.getWindow().getDecorView());
             assertEquals("lab.ns2.browser",a.getPackageName());
-            assertEquals("1.5.2",LabServer.VERSION);
+            assertEquals("2.0.0",LabServer.VERSION);
             assertNull(LabService.server);
         }
     }

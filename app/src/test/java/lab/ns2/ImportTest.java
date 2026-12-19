@@ -164,7 +164,8 @@ public class ImportTest {
         assertEquals(3,book(c,"北站").versions.get(0).volumes.size());
         assertEquals(2,book(c,"风向").versions.get(0).volumes.size());
         assertNotEquals(book(c,"独立短篇").id,book(c,"另一部").id);
-        assertTrue(index("空目录","nothing.cbz","empty.epub").books.isEmpty());
+        assertTrue(index("空目录","nothing.cbz","skip.bin").books.isEmpty());
+        assertTrue(book(index("书库","夜航.EPUB"),"夜航").novel);
     }
     @Test public void numberedPdfNamesAndUnrelatedTitles()throws Exception{
         Catalog c=index("合集","岛屿01.pdf","岛屿[02].pdf","今日2024.pdf","另一部.pdf","风之谷 第三卷.pdf");

@@ -78,6 +78,7 @@ final class ReaderHub implements Closeable {
     long now(){return clock.getAsLong();}
     static final class Client {
         final ReaderSession reader;
+        final Fiction.Session novel;
         final String ip;
         String identity="";
         volatile long touched;
@@ -90,14 +91,14 @@ final class ReaderHub implements Closeable {
         volatile int zoom=100,pan;
         Command command;
         Client(Library library,String ip,long time,long doc){
-            this.ip=ip;touched=time;joined=time;this.doc=doc;reader=new ReaderSession(library,"ns");
+            this.ip=ip;touched=time;joined=time;this.doc=doc;reader=new ReaderSession(library,"ns");novel=library.novels.new Session("ns");
         }
         boolean ready(long t){return lastPoll>0&&visible&&!reader.closed&&t-touched<LIVE;}
         int minimumZoom(){return reader.frame.optBoolean("continuous")?50:100;}
         void status(JSONObject data){
             busy=data.optBoolean("busy");dialog=data.optBoolean("dialog");
             String view=data.optString("scene");
-            if(view.matches("home|detail|read|menu"))scene=view;
+            if(view.matches("home|detail|read|menu|novel"))scene=view;
             String name=data.optString("panel");
             panel=name.matches("directory|marks|settings|tools|crop")?name:"";
             zoom=limit(data.optInt("zoom",100),minimumZoom(),400);pan=limit(data.optInt("pan"),0,15);
@@ -157,17 +158,18 @@ final class ReaderHub implements Closeable {
             }
             if(t-c.touched>LIVE&&!c.disconnected){
                 c.disconnected=true;
+                c.novel.pause();
                 bands.drop(c.reader.id);
                 library.heartbeat(c.reader.id,"ns","",false,0,System.currentTimeMillis());
                 library.log.event("ns","ns2","timeout","client",library.log.alias(c.reader.id),"duration",c.touched-c.joined);
             }
-            if(t-c.touched>GRACE){bands.drop(c.reader.id);c.reader.close();it.remove();}
+            if(t-c.touched>GRACE){bands.drop(c.reader.id);c.novel.close();c.reader.close();it.remove();}
         }
     }
     synchronized void retire(Client c){
         if(c.command!=null&&c.command.pending())c.command.finish("lost","");
         library.log.event("ns","ns2","leave","client",library.log.alias(c.reader.id),"duration",now()-c.joined);
-        bands.drop(c.reader.id);c.reader.close();clients.remove(c.reader.id);
+        bands.drop(c.reader.id);c.novel.close();c.reader.close();clients.remove(c.reader.id);
     }
     public synchronized void close(){
         closed=true;bands.close();
@@ -203,6 +205,10 @@ final class ReaderHub implements Closeable {
             if(count!=1)return new Presence("待选择目标");
             chosen=only;
         }
+        if(chosen.scene.equals("novel")&&!chosen.novel.reading.isEmpty()){
+            Book b=library.index.books.get(chosen.novel.reading);
+            if(b!=null)return new Presence("小说阅读中",library.title(b),"第 "+chosen.novel.shown.optInt("page")+" 章");
+        }
         JSONObject frame=chosen.reader.frame;
         Volume v=library.index.volumes.get(frame.optString("vol"));
         if(v==null||!library.enabled(v.edition.book.id)||!v.stamp.equals(frame.optString("stamp"))
@@ -220,7 +226,8 @@ final class ReaderHub implements Closeable {
         JSONObject f=c.reader.frame;
         boolean push=action.equals("push");
         if(push){
-            Volume v=library.volume(vol);
+            Volume v=library.anyVolume(vol);
+            require(!c.scene.equals("novel")&&(!v.edition.book.novel||c.scene.equals("home")||c.scene.equals("detail")),"请先让主机回到书架");
             require(v.available()&&page>=1&&page<=1000000&&y>=0&&y<=1,"推送位置无效");
         }else{
             require(c.possible(action),"暂不可操作，请核对目标页、弹层和可移动范围");
@@ -320,7 +327,9 @@ final class ReaderHub implements Closeable {
             return obj("stale",true);
         String result=input.optString("result");
         require(result.matches("confirm|running|shown|done|declined|failed|timeout"),"无效的回执");
-        if(result.equals("shown")||result.equals("done")){
+        if(result.equals("shown")&&cmd.action.equals("push")&&cmd.payload.optString("vol").equals(c.novel.shown.optString("vol"))){
+            require(!c.novel.reading.isEmpty(),"小说尚未显示");
+        }else if(result.equals("shown")||result.equals("done")){
             JSONObject f=c.reader.frame;
             if(cmd.action.equals("push")){
                 require(result.equals("shown")&&cmd.payload.optString("vol").equals(f.optString("vol"))
@@ -338,12 +347,28 @@ final class ReaderHub implements Closeable {
         cmd.finish(result,reason);
         return obj("ok",true);
     }
+    private synchronized void novelPosition(Client c){
+        if(clients.get(c.reader.id)!=c||c.novel.reading.isEmpty())return;
+        JSONObject p=c.novel.shown;
+        c.scene="novel";
+        if(!c.identity.isEmpty()&&library.prefs("ns","").optInt("resume")==0)
+            bounded(receipts,c.identity,obj("vol",p.optString("vol"),"stamp",p.optString("stamp"),"rev",p.optLong("rev"),
+                "writer",p.optString("writer"),"session",c.reader.id,"at",now(),"epoch",library.resumeEpoch));
+    }
     JSONObject request(String ip,JSONObject input)throws Exception{
         String op=input.optString("op");
         if(op.equals("join"))return join(ip,input);
         Client c=get(ip,input.optString("id"));
         ReaderSession reader=c.reader;
         switch(op){
+            case "novel":{
+                JSONObject out=c.novel.request(input);
+                String job=input.optString("job");
+                if(job.equals("open")){bands.drop(reader.id);c.scene="novel";}
+                if(job.equals("save")&&out.optBoolean("saved"))novelPosition(c);
+                if(job.equals("close")){forget(c);c.scene="home";}
+                return out;
+            }
             case "diagnostic":library.log.remote(reader.id,input);return obj("ok",true);
             case "poll":return poll(c,input,reader.conflict());
             case "ack":return ack(c,input);
@@ -387,7 +412,7 @@ final class ReaderHub implements Closeable {
             case "mark":return obj("added",reader.mark());
             case "favorite":case "edition":{
                 String book=input.optString("book");
-                require(library.enabled(book)&&!library.index.books.get(book).novel,"找不到书籍");
+                require(library.enabled(book),"找不到书籍");
                 library.change(book,op,input.opt("value"));return obj("ok",true);
             }
             case "prefs":{

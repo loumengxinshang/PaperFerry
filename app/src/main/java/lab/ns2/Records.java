@@ -26,7 +26,8 @@ final class Records {
     }
     synchronized JSONObject settings()throws IOException,JSONException{
         File f=new File(dir,"reader.json");
-        return f.exists()?new JSONObject(new String(Files.readAllBytes(f.toPath()),UTF_8)):new JSONObject();
+        JSONObject stored=f.exists()?new JSONObject(new String(Files.readAllBytes(f.toPath()),UTF_8)):new JSONObject();
+        return stored.has("keys")?validated(stored):stored;
     }
     synchronized void settings(JSONObject data)throws IOException,JSONException{
         replace("reader.json",validated(data).toString().getBytes(UTF_8));
@@ -43,6 +44,11 @@ final class Records {
         for(String name:names){
             JSONObject row=map.getJSONObject(name);
             String pad=row.getString("pad"),key=row.getString("key"),action=row.getString("action");
+            if(name.matches("[ABXY]")){
+                clean.put(name,obj("pad","","key","","action","none","confirmed",false));continue;
+            }
+            if(pad.matches("b[0-3]"))pad="";
+            if(key.matches("k(65|66|88|89|96|97|99|100)"))key="";
             if(!pad.matches("(|b([0-9]|[1-3][0-9])|a([0-9]|1[01])[+-])")||
                 !key.matches("(|k[0-9]{1,3})")||
                 !action.matches("none|prev|next|left|right|up|down|in|out|menu|ok|back|fit|dual|retry|bookmark|toc|recent|favorite|settings")||

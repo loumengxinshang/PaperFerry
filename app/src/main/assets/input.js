@@ -10,7 +10,7 @@ function defaults(device){
     names.forEach(function(n,i){
         var button=[4,5,6,7,12,15,13,14][i],key=[38,39,40,37][i-4];
         keys[n]={pad:button!==undefined?'b'+button:(['a0-','a0+'][i-16]||''),key:key?'k'+key:'',
-            action:['prev','next','out','in','up','right','down','left','ok','back','dual','bookmark','menu','toc'][i]||
+            action:['prev','next','out','in','up','right','down','left','none','none','none','none','menu','toc'][i]||
                 ['left','right','up','down'][i-16]||'none',confirmed:false};
     });
     return {device:device,repeat:false,delay:550,interval:300,keys:keys};
@@ -18,7 +18,7 @@ function defaults(device){
 function inputs(g,old){
     var v={},i,b,x;
     if(!g)return v;
-    for(i=0;i<Math.min(40,g.buttons.length);i++){
+    for(i=4;i<Math.min(40,g.buttons.length);i++){
         b=g.buttons[i];
         if(b&&(b.pressed||b.value>=.55||b===1))v['b'+i]=true;
     }
@@ -39,6 +39,7 @@ function engine(cfg,dispatch,observe,map){
         trace(info);
     }
     function edge(src,down,t,auto){
+        if(/^b[0-3]$/.test(src))return false;
         var key=src.charAt(0)==='k',n,i,row,g=held[src];
         if(!down){
             delete held[src];
@@ -57,7 +58,7 @@ function engine(cfg,dispatch,observe,map){
         }
         if(auto)return false;
         for(i=0;i<names.length;i++){
-            n=names[i];row=cfg.keys[n];
+            n=names[i];if(/^[ABXY]$/.test(n))continue;row=cfg.keys[n];
             if(row.pad===src||row.key===src)break;
         }
         if(i===names.length){
@@ -124,7 +125,7 @@ function attach(l,opts){
         if(opts.keyboard)opts.keyboard(e,t);
         if(e.type==='keydown'&&(e.metaKey||e.altKey||e.ctrlKey))return;
         var code=({ArrowUp:38,ArrowRight:39,ArrowDown:40,ArrowLeft:37,Enter:13,Escape:27})[e.key]||e.keyCode;
-        if(!(code>0&&code<1000))return;
+        if(!(code>0&&code<1000)||[65,66,88,89,96,97,99,100].indexOf(code)>=0)return;
         var src='k'+code,down=e.type==='keydown';
         if(down)keys[src]=true;else delete keys[src];
         if(!e.repeat&&opts.edge)opts.edge(src,down,t,e.target);
@@ -154,7 +155,7 @@ function attach(l,opts){
             var values=[];
             for(i=0;i<pads.length&&values.length<4;i++)if(pads[i]){
                 var pad=pads[i],a=[],b=[];
-                for(var j=0;j<Math.min(40,pad.buttons.length);j++)b.push([pad.buttons[j].pressed,pad.buttons[j].value]);
+                for(var j=0;j<Math.min(40,pad.buttons.length);j++)b.push(j<4?[false,0]:[pad.buttons[j].pressed,pad.buttons[j].value]);
                 for(j=0;j<Math.min(12,pad.axes.length);j++)a.push(pad.axes[j]);
                 values.push({id:String(pad.id||'').slice(0,160),index:pad.index,mapping:pad.mapping,buttons:b,axes:a});
             }

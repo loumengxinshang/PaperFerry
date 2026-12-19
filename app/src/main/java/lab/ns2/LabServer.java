@@ -13,7 +13,7 @@ import static lab.ns2.Records.obj;
 /** One exchange per socket. HTTP/1.x subset shared with the desktop harness. */
 final class LabServer implements Closeable {
     interface Assets { InputStream open(String path)throws IOException; long size(String path)throws IOException; }
-    static final String VERSION="1.5.2";
+    static final String VERSION="2.0.0";
     static final String POLICY="Cache-Control: no-store, no-cache, must-revalidate, max-age=0\r\n"+
         "Pragma: no-cache\r\nExpires: Thu, 01 Jan 1970 00:00:00 GMT\r\n";
     final String session=UUID.randomUUID().toString().substring(0,12);
@@ -394,7 +394,7 @@ final class LabServer implements Closeable {
                         .replace("@UA@",html(h("user-agent"))));
                 }return;
             }
-            if(!Arrays.asList("/shelf.css","/shelf.js","/reader.js","/controls.js","/preferences.js","/screen.js","/input.js","/detail.js").contains(path))throw new Bad(404);
+            if(!Arrays.asList("/shelf.css","/shelf.js","/reader.js","/controls.js","/preferences.js","/screen.js","/input.js","/detail.js","/novel.js","/novel.css").contains(path))throw new Bad(404);
             String file=path.substring(1);
             long size;
             try{size=assets.size(file);}catch(IOException e){throw new Bad(404);}
@@ -442,7 +442,7 @@ final class LabServer implements Closeable {
             if(path.equals("/api/shelf")){
                 if(hub==null)throw conflict("hubUnavailable");
                 String op=data.optString("op");
-                if(op.matches("join|poll|diagnostic|ack|time|viewport|leave|home|plan|applyView|dimensions|recover|display|view|mark|favorite|edition|prefs"))operation=op;
+                if(op.matches("novel|join|poll|diagnostic|ack|time|viewport|leave|home|plan|applyView|dimensions|recover|display|view|mark|favorite|edition|prefs"))operation=op;
                 quietPoll=op.equals("poll");
                 if(data.optString("op").equals("join")&&data.optLong("run")>requests.get())throw new Bad(400);
                 try{json(hub.request(ip,data));}

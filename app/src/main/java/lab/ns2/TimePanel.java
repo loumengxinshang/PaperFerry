@@ -117,7 +117,7 @@ final class TimePanel {
     private void chooseBook(String id){
         if(!id.isEmpty()){date(id);return;}
         ArrayList<JSONObject> list=new ArrayList<>();List<String> titles=new ArrayList<>();
-        for(JSONObject b:h.sorted(2))if(!b.optBoolean("novel")){list.add(b);titles.add(Studio.title(b));}
+        for(JSONObject b:h.sorted(2)){list.add(b);titles.add(Studio.title(b));}
         if(list.isEmpty()){h.toast("请先添加漫画");return;}
         h.choose("选择漫画",titles.toArray(new String[0]),i->date(Studio.id(list.get(i))));
     }

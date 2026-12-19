@@ -298,7 +298,7 @@ final class Services extends Ui {
                 if(running){
                     boolean connected=!clients.isEmpty();
                     boolean reading=false;
-                    for(ReaderHub.Client client:clients)if(client.reader.frame.has("vol")&&
+                    for(ReaderHub.Client client:clients)if(!client.novel.reading.isEmpty()||client.reader.frame.has("vol")&&
                             (client.scene.equals("read")||client.scene.equals("menu")))reading=true;
                     String stage=reading?"阅读页已连接":connected?"已进入书架":
                         proxy==null||!proxy.listening()?"认证代理未启动":
@@ -413,10 +413,10 @@ final class Services extends Ui {
         }
         Pick choose=i->{
             try{
-                Catalog.Volume v=hub.library.volume(point.optString("vol"));
+                Catalog.Volume v=hub.library.anyVolume(point.optString("vol"));
                 int page=v.ordinal(point.optString("image"),point.optInt("page",1));
                 ReaderHub.Command cmd=hub.send(clients.get(i).reader.id,"push",v.id,page,point.optDouble("y",0));
-                String place=hub.library.title(v.edition.book)+"\n"+v.edition.name+" · "+v.caption()+" · 第 "+page+" 页\n\n";
+                String place=hub.library.title(v.edition.book)+"\n"+v.edition.name+(v.edition.book.novel?" · 继续阅读":" · "+v.caption()+" · 第 "+page+" 页")+"\n\n";
                 if(ui instanceof NativeReader){
                     NativeReader host=(NativeReader)ui;
                     ReaderSheet sheet=new ReaderSheet(host,"推送至 NS2",true);

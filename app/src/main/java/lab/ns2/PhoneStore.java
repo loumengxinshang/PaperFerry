@@ -42,7 +42,7 @@ final class PhoneStore {
         covers.allowCoreThreadTimeOut(true);
         log=LabService.records(app).log;
         artwork=new CoverLoader(this,new File(app.getCacheDir(),"covers-v1"));
-        resolver=app.getContentResolver();renderer=new AndroidEngine(resolver);
+        resolver=app.getContentResolver();renderer=new AndroidEngine(resolver,app.getCacheDir());
         opening=io.submit(()->{
             library=new Library(new File(app.getFilesDir(),"library"),renderer);
             library.log=log;
@@ -189,7 +189,7 @@ final class PhoneStore {
                         (missing>0?" · "+missing+" 个旧文件未找到，原记录保留":"")+
                         (errors>0?" · "+errors+" 项异常":"")+(msg.isEmpty()?"":"\n"+msg);
                 if(add!=null&&msg.isEmpty()&&missing==0&&uncertain==0){
-                    status=totalFiles==0?"未找到支持的文件，请选择含 PDF、图片或 TXT 的文件夹":
+                    status=totalFiles==0?"未找到支持的文件，请选择含 PDF、图片、TXT 或 EPUB 的文件夹":
                             "导入完成 · 书库共 "+lib.index.books.size()+" 本"+(errors>0?" · "+errors+" 个文件异常":"");
                 }
             }catch(Exception e){log.failure("scanError",e);msg=error(e);status=msg;}

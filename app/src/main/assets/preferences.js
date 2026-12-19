@@ -220,6 +220,7 @@ function keys(edit){
     if(!cfg||!api){S.toast('等待手柄连接');return;}
     enter(edit?'调整按键':'按键校准',function(){
         api.names.forEach(function(name,i){
+            if(/^[ABXY]$/.test(name))return;
             var key=cfg.keys[name];
             row(api.labels[i],edit?api.titles[api.actions.indexOf(key.action)]:(key.confirmed?'已校准':'待确认'),
                 edit?'先调整原键位。阅读时，已选的肩键预设优先。':'选择要校准的键。未选择的键保持原样。',function(){

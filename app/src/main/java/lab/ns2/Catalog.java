@@ -16,7 +16,7 @@ import static lab.ns2.Records.obj;
  */
 final class Catalog {
     static final String AUTO="auto";
-    private static final Pattern EXT = Pattern.compile("(?i)\\.(pdf|jpe?g|png|webp|txt)$");
+    private static final Pattern EXT = Pattern.compile("(?i)\\.(pdf|jpe?g|png|webp|txt|epub)$");
     private static final Pattern END = Pattern.compile(
         "(?i)(?:vol(?:ume)?[. _-]*|第\\s*|(?:^|[^0-9]))([0-9]{1,7})\\s*(?:卷|巻|话|話|章|集|回|册)?\\s*[\\]】）)]?\\s*$");
     private static final Pattern EDITION = Pattern.compile(
@@ -209,7 +209,7 @@ final class Catalog {
             return obj("tree",tree,"title",title,"mode",mode,"scanned",scanned,"issue",issue,"files",a);
         }
         boolean accepts(String name){
-            boolean novel=name.toLowerCase(Locale.ROOT).endsWith(".txt");
+            boolean novel=name.toLowerCase(Locale.ROOT).endsWith(".txt")||name.toLowerCase(Locale.ROOT).endsWith(".epub");
             return supported(name)&&!(novel&&mode.equals("comic")||!novel&&mode.equals("text"));
         }
     }
@@ -247,7 +247,7 @@ final class Catalog {
             return out;
         }
         boolean pdf(){return ext.equals("pdf");}
-        boolean text(){return ext.equals("txt");}
+        boolean text(){return ext.equals("txt")||ext.equals("epub");}
         boolean image(){return !pdf()&&!text();}
         String name(){return path.substring(path.lastIndexOf('/')+1);}
         String folder(){int i=path.lastIndexOf('/');return i<0?"":path.substring(0,i);}
@@ -260,7 +260,7 @@ final class Catalog {
             String[] parts=path.split("/");
             int end=parts.length-1;
             if(text()){
-                original=name();book=key("txt:"+doc);version=book;vol=doc;versionName="TXT";return;
+                original=name();book=key(ext+":"+doc);version=book;vol=doc;versionName=ext.toUpperCase(Locale.ROOT);return;
             }
             boolean auto=AUTO.equals(source.mode);
             int at;
@@ -350,7 +350,7 @@ final class Catalog {
         boolean available(){return source.issue.isEmpty();}
         Entry entry(int page){return pages.get(pdf?0:page-1);}
         int ordinal(String image,int fallback){
-            if(pdf||image.isEmpty())return fallback;
+            if(pdf||edition.book.novel||image.isEmpty())return fallback;
             for(int i=0;i<pages.size();i++)if(pages.get(i).id.equals(image))return i+1;
             return -1;
         }

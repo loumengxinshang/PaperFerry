@@ -144,6 +144,9 @@ final class Reading {
         int[] size(int page)throws Exception;
     }
     interface Engine {
+        default InputStream text(Volume v)throws IOException{throw new FileNotFoundException();}
+        default byte[] illustration(byte[] data)throws IOException{return data;}
+        default File privateCache(File root){return root;}
         Document open(Volume volume)throws Exception;
         byte[] jpeg(Volume volume,Render spec)throws Exception;
     }

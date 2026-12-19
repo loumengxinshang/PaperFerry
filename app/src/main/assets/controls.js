@@ -28,11 +28,16 @@ S.keyConfig=function(){return cfg;};
 S.mappingTimes=function(){return legacy||{};};
 function adapt(c,matched){
     legacy=matched?{repeat:c.repeat,delay:c.delay,interval:c.interval}:null;
-    var fallback={A:'ok',B:'back',X:'dual',Y:'bookmark',Plus:'menu',Minus:'toc'};
+    var fallback={Plus:'menu',Minus:'toc'};
     if(!matched){
         for(var key in fallback)c.keys[key].action=fallback[key];
         c.keys.StickUp.pad='a1-';c.keys.StickDown.pad='a1+';
     }
+    Object.keys(c.keys).forEach(function(name){
+        var row=c.keys[name];
+        if(/^[ABXY]$/.test(name))c.keys[name]={pad:'',key:'',action:'none',confirmed:false};
+        else if(/^b[0-3]$/.test(row.pad))row.pad='';
+    });
     cfg=c;configInput();return c;
 }
 function configInput(){
@@ -145,6 +150,7 @@ function release(event){
     }
 }
 function dispatch(e){
+    if(S.novel)return PaperNovel.key(e.action,e.decision==='repeat',e.logical);
     if(S.panel==='settings'&&S.preferences.capturing()){
         if(e.action==='back'&&!S.preferences.calibrating())S.preferences.key('back');
         return true;
@@ -212,6 +218,10 @@ function analog(axes,c,t){
     var elapsed=Math.min(42,Math.max(0,t-analogAt));analogAt=t;
     function axis(n){var v=axes[n]||0;return Math.abs(v)<.24?0:v;}
     function active(n){return !!(axis(n)||axis(n+1));}
+    if(S.novel){
+        PaperNovel.axis(axes[0]||axes[2]||0,axes[1]||axes[3]||0,t);
+        return;
+    }
     var was=deflected;
     if(driver<0||!active(driver))driver=active(0)?0:active(2)?2:-1;
     deflected=driver>=0;
@@ -396,6 +406,7 @@ S.lastInput=now();
     doc.addEventListener(event,function(){S.lastInput=now();},true);
 });
 function status(){
+    if(S.novel)return {scene:'novel',busy:true,dialog:false,panel:'',pan:0,zoom:100};
     var pan=0,mx=R.mx||0,my=R.my||0,x=R.x||0,y=R.y||0;
     if(R.strip){
         mx=R.strip.panLimit(R.strip.zoom);x=R.strip.panX;
@@ -444,11 +455,15 @@ function remote(cmd){
         function run(){
             if(expired(cmd)){dropCommand();return;}
             ack(cmd,'running');
+            if(dest.book.novel){
+                PaperNovel.open(cmd.vol,false,function(ok){ack(cmd,ok?'shown':'failed',ok?'':'加载失败');});
+                return;
+            }
             S.open({vol:cmd.vol,page:cmd.page,y:cmd.y,why:'push',command:cmd});
         }
         if(S.reading||S.panel||S.scene==='detail'){
             ack(cmd,'confirm');
-            S.popup('手机请求打开',dest.book.title+'\n'+dest.edition.name+' · '+dest.vol.caption+' · 第 '+cmd.page+' 页',
+            S.popup('手机请求打开',dest.book.title+'\n'+dest.edition.name+(dest.book.novel?' · 继续阅读':' · '+dest.vol.caption+' · 第 '+cmd.page+' 页'),
                 [['打开',run],['留在当前页',function(){ack(cmd,'declined');}]],
                 function(timed){ack(cmd,timed?'timeout':'declined');},Math.max(100,cmd.ttl-450));
             S.modal.cmd=cmd.id;
@@ -511,7 +526,7 @@ function rebuild(){
         recoveryBusy=false;S.rebinding=false;S.blocked=false;S.connection(true);
         noteLink('恢复会话');lostAt=0;recoveryPoint=null;
         S.linkHint(true);
-        S.attached(result);S.vision.schedule();pollSoon();
+        if(S.novel)PaperNovel.reconnect();else{S.attached(result);S.vision.schedule();}pollSoon();
     }
     function failed(reason,code,expired){
         // Retry transport errors. Repeated file/permission failures must leave
@@ -563,6 +578,7 @@ function poll(){
             var ackReq=ackPending;
             call('ack',ackReq,function(){if(ackPending===ackReq)ackPending=null;},function(){});
         }
+        if(S.novel){pollTimer=setTimeout(poll,doc.hidden?6500:1250);return;}
         if(data.conflict&&(!S.modal||R.conflict)&&!R.saving){R.waiting=null;S.conflict(data.conflict);}
         else if(!data.conflict){
             S.retryPosition();

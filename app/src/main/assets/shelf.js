@@ -273,6 +273,7 @@ function size(c){
     c.firstChild.style.width=Math.round(scale*img.naturalWidth)+'px';c.firstChild.style.height=Math.round(scale*img.naturalHeight)+'px';
 }
 function load(c){
+    if(S.volumes[c._vol]&&S.volumes[c._vol].book.novel)return;
     if(S.panel==='settings'||!c._vol||c._loading||c._img||c._bad||drawing>=2)return;
     var img=c._img=new Image();c._loading=true;drawing++;
     function done(success){
@@ -348,7 +349,8 @@ S.cacheReport=function(clean){
     report.active+=b.up+b.down+b.inflight;
     return report;
 };
-function covers(){if(!scheduled){scheduled=true;frame(paint);}}
+function covers(){
+    if(S.novel)return;if(!scheduled){scheduled=true;frame(paint);}}
 listen(document,'visibilitychange',function(){if(document.hidden)paint();else covers();});
 function connection(ok){
     S.online=ok;$('phone').classList.toggle('off',!ok);
@@ -377,6 +379,7 @@ function sync(done,fail){
 function books(){
     var list=S.books.slice();
     if(S.tab===0)list=list.filter(function(b){return b.last&&b.last.vol;}).sort(function(a,b){return b.last.rev-a.last.rev;});
+    if(S.tab===1||S.tab===3)list=list.filter(function(b){return !!b.novel===(S.tab===3);});
     if(S.tab===2)list=list.filter(function(b){return b.favorite;});
     return list;
 }
@@ -398,7 +401,7 @@ function footer(){
 }
 function head(){
     var nav=$('categories');clear(nav);
-    ['继续阅读','漫画','收藏'].forEach(function(label,i){
+    ['继续阅读','漫画','收藏','小说'].forEach(function(label,i){
         var item=button(nav,label,function(){S.tab=i;S.zone='books';S.index=0;home();});
         if(i===S.tab)item.classList.add('active');
     });
@@ -408,7 +411,7 @@ function head(){
 }
 function category(delta){
     if(S.scene==='detail'){backAction();return;}
-    S.tab=(S.tab+delta+3)%3;S.index=0;S.zone='books';home();
+    S.tab=(S.tab+delta+4)%4;S.index=0;S.zone='books';home();
 }
 function layout(){
     if(S.tab===0)return;
@@ -434,9 +437,9 @@ function home(keep){
     if(!S.list.length){
         var empty=el('div',stage,'empty appear');
         empty.innerHTML='<svg viewBox="0 0 24 24"><path d="M2 5q6-2 10 1 4-3 10-1v15q-6-2-10 1-4-3-10-1zM12 6v15M5 9l4 .5M5 12l4 .5"/></svg>';
-        el('h2',empty,'',S.tab===0?'还没有阅读记录':S.tab===2?'暂无收藏':'书架还是空的');
-        el('p',empty,'',S.tab===1?'在手机的「书库管理」中导入文件夹':S.tab===2?'选择作品后，可以在这里收藏':'选一本漫画，下一次从这里继续');
-        button(empty,S.tab===1?'刷新书架':'浏览漫画',function(){S.tab=1;sync(home);});
+        el('h2',empty,'',S.tab===0?'还没有阅读记录':S.tab===2?'暂无收藏':S.tab===3?'还没有小说':'书架还是空的');
+        el('p',empty,'',S.tab===3?'在手机上导入含 TXT 或 EPUB 的文件夹':S.tab===1?'在手机的「书库管理」中导入文件夹':S.tab===2?'选择作品后，可以在这里收藏':'选一本漫画，下一次从这里继续');
+        button(empty,S.tab===1||S.tab===3?'刷新书架':'浏览漫画',function(){if(S.tab!==3)S.tab=1;sync(home);});
     }else{
         var shelf=el('div',stage,'appear '+(S.multi?'multi':S.list.length<=6?'center count'+S.list.length:'crowded'));
         shelf.id='shelf';
@@ -527,6 +530,7 @@ function setVolume(i,init){
     if(!init){S.detailZone='rail';state.relocate=false;}
     var portrait=$('portrait');clear(portrait);cover(portrait,vol.id,vol.caption);
     var p=vol.pos,summary=vol.caption+' / 共 '+ed.volumes.length+' 卷   ·   '+(p.page?'第 '+p.page+' / '+p.total+' 页':'尚未阅读');
+    if(byId(state.book).novel)summary=ed.name+' · '+(p.page?'第 '+p.page+' / '+p.total+' 章 · '+p.percent+'%':'尚未阅读');
     if(vol.duplicate||vol.gap)summary+=(vol.duplicate?' · 重号 ':' · 前方缺卷 ')+vol.name;
     $('summary').textContent=state.lost?'原版本不可用，请手动选择':state.relocate?'原卷或图片不可用，请手动选卷或在手机重新定位':vol.issue||summary;
     $('read').textContent=state.relocate?'选择卷册':p.page?'继续阅读':'开始阅读';
@@ -554,6 +558,7 @@ function openVolume(id,page,y,image){
         toast('原卷不可用，请在手机重新授权或定位');return;
     }
     if(S.detail&&S.detail.lost){chooseEdition();return;}
+    if(item.book.novel){PaperNovel.open(id,page===1&&arguments.length===2);return;}
     function go(){S.open({vol:id,page:page||0,y:y||0,image:image||'',base:item.book.rev});}
     if((item.vol.duplicate||item.vol.gap)&&S.tab!==0)
         popup('请核对卷册',(item.vol.duplicate?'发现重号 · ':'前方缺卷 · ')+item.vol.name,[['打开本卷',go],['取消',function(){}]]);
@@ -591,15 +596,15 @@ function navigate(action){
     }
     if(action==='prev'||action==='next'){category(action==='prev'?-1:1);return true;}
     if(S.zone==='settings'){
-        if(left){S.zone='tabs';S.tab=2;home();}
+        if(left){S.zone='tabs';S.tab=3;home();}
         else if(down){S.zone='books';focusHome();}
         else if(up)S.settings(false);
         return true;
     }
     if(S.zone==='tabs'){
         if(left||right){
-            if(right&&S.tab===2)S.zone='settings';
-            else{S.tab=clamp(S.tab+delta,0,2);S.index=0;home();}
+            if(right&&S.tab===3)S.zone='settings';
+            else{S.tab=clamp(S.tab+delta,0,3);S.index=0;home();}
         }else if(down)S.zone='books';
         focusHome();return true;
     }
@@ -647,7 +652,8 @@ function resume(ticket){
         p.missing||e.edition.missing||!e.vol.available){
         toast('上次的书或进度有变化，请选择继续阅读',3200);return false;
     }
-    S.open({vol:p.vol,page:p.page,image:p.image,y:p.y,base:p.rev,anchor:ticket.anchor,why:'reentry'});
+    if(e.book.novel)PaperNovel.open(p.vol,false);
+    else S.open({vol:p.vol,page:p.page,image:p.image,y:p.y,base:p.rev,anchor:ticket.anchor,why:'reentry'});
     return true;
 }
 var startup;
@@ -670,7 +676,7 @@ function start(){
         shape:[navigator.platform||'-',screen.width,screen.height,window.devicePixelRatio||1,navigator.language||'-'].join('|')},function(data){
         S.id=data.id;
         sync(function(){
-            S.tab=S.books.some(function(b){return b.last.vol;})?0:1;
+            S.tab=S.books.some(function(b){return b.last.vol;})?0:S.books.length&&S.books.every(function(b){return b.novel;})?3:1;
             $('start').hidden=true;connection(true);S.ahead=data.ahead!==false;S.logMode(data.logging);if(!resume(data.resume))home();
             S.attach();S.poll();
         },fail);
@@ -693,6 +699,7 @@ if(window.visualViewport){listen(window.visualViewport,'resize',resized);listen(
 listen(document,'fullscreenchange',resized);listen(document,'webkitfullscreenchange',resized);
 listen(window,'pageshow',function(e){if(e.persisted)reconnect();});
 listen(window,'pagehide',function(){
+    if(S.novel)PaperNovel.discard();
     S.report('exit');S.alive=false;clearTimeout(startup);paint();
     if(S.id){
         try{
