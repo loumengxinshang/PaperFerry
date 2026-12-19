@@ -1,0 +1,55 @@
+name: 报告问题
+description: 反馈导入、连接、阅读、同步或升级时出现的异常。
+title: "[问题] "
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        遇到连接问题，可先看[连接排查](https://github.com/loumengxinshang/PaperFerry/blob/main/docs/%E4%BD%BF%E7%94%A8%E6%8C%87%E5%8D%97.md#%E8%BF%9E%E6%8E%A5%E6%8E%92%E6%9F%A5)。
+        这里的内容公开可见。请用示例书名，勿上传原书、完整日志或备份。截图请遮住个人信息、网络名称、地址和路径。安全问题请参照[安全说明](https://github.com/loumengxinshang/PaperFerry/blob/main/SECURITY.md)。
+  - type: input
+    id: version
+    attributes:
+      label: 纸渡版本
+      description: 在手机「设置」中查看。升级后才出现的问题，可同时写明旧版本。
+      placeholder: "例如 1.5.1 升级到 1.5.2"
+    validations:
+      required: true
+  - type: dropdown
+    id: area
+    attributes:
+      label: 问题出现在哪里？
+      options:
+        - 手机导入或书库
+        - 手机阅读
+        - 热点连接或登录窗口
+        - Switch 2 阅读或手柄操作
+        - 双端同步或续读
+        - 安装、升级或备份
+        - 其他
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: 怎样复现？
+      description: 从哪个页面开始、做了哪些操作、每次都出现还是偶尔出现？
+      placeholder: |
+        1. 从手机首页打开其他应用
+        2. 等待约一分钟后切回纸渡
+    validations:
+      required: true
+  - type: textarea
+    id: result
+    attributes:
+      label: 实际发生了什么？预期是什么？
+      description: 如果有报错，可填写脱敏后的提示原文。连接问题请补充手机「服务」页显示的连接阶段。
+    validations:
+      required: true
+  - type: input
+    id: context
+    attributes:
+      label: 其他线索（可选）
+      description: 可填写系统版本、文件格式、阅读模式或是否锁屏。请勿填写设备标识和网络地址。
+      placeholder: "例如 Android 15，PDF，上下连读，手机已锁屏"

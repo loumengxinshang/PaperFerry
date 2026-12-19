@@ -1,0 +1,8 @@
+blank_issues_enabled: false
+contact_links:
+  - name: 连接与使用指南
+    url: https://github.com/loumengxinshang/PaperFerry/blob/main/docs/%E4%BD%BF%E7%94%A8%E6%8C%87%E5%8D%97.md
+    about: 查找热点网关、代理端口、登录窗口、续读和备份说明。
+  - name: 下载最新版
+    url: https://github.com/loumengxinshang/PaperFerry/releases/latest
+    about: 在安卓手机上下载以 .apk 结尾的安装包。

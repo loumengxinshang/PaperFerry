@@ -27,3 +27,15 @@ captures/
 .cxx/
 .DS_Store
 Thumbs.db
+
+# Local diagnostics and maintainer-only evidence
+/PaperFerry-Logs-*
+/logs/
+/backups/
+/test-results/
+/docs/测试报告.md
+/docs/真机测试指南.md
+/docs/验证记录.md
+*.bundle
+*.jks.bak
+*.keystore.bak

@@ -25,4 +25,27 @@ Get-FileHash -Algorithm SHA256 .\dist\PaperFerry-v1.5.2.apk
 
 只有显式指定维护者选项才在脚本中选择历史本地调试签名身份。Release 保持不可调试。脚本检查包名、版本、权限、证书、签名方案和对齐，并输出 SHA-256。没有原签名身份请用通用构建。签名验证不包括连接设备或覆盖安装。
 
-使用空目录重新解压源码、相同依赖和原签名环境可复核交付 APK。桌面触控、品牌界面和故障测试的复核办法见[验证记录](验证记录.md)。仓库未包含私有测试环境或个人文件。
+使用空目录重新解压源码、相同依赖和原签名环境可复核交付 APK。仓库未包含私有测试环境或个人文件。
+
+## 校验安装包
+
+在[对应版本的发布页](https://github.com/loumengxinshang/PaperFerry/releases)下载 APK 和 `SHA256SUMS.txt`，放在同一目录。用 PowerShell 计算 APK 的 SHA-256，并与清单里**同名文件**的记录比对。
+
+```powershell
+Get-FileHash -Algorithm SHA256 .\PaperFerry-v1.5.2.apk
+Get-Content -LiteralPath .\SHA256SUMS.txt
+```
+
+有 Android SDK 的用户还可运行 `apksigner verify --verbose --print-certs PaperFerry-v1.5.2.apk`。正式包的应用 ID 为 `lab.ns2.browser`，原签名证书的 SHA-256 为 `31304bd2ca1d8220c02157b2ec09d6219eeba5eedc7aaeb83a03ffad4f648a89`。签名或文件校验不符时，请保留现有应用与数据，重新核对下载来源。
+
+## 准备发布文件
+
+从待发布提交的干净副本完成上面的维护者构建和验证，再运行以下命令。
+
+```powershell
+.\scripts\prepare_release.ps1
+```
+
+脚本读取 `app/build.gradle` 的版本名，调用已有签名和权限检查，验证 APK 的本地校验文件，再把已签名 APK 和 `SHA256SUMS.txt` 放入 `dist/github-v版本号/`。目录已存在时会停止。脚本只在本地准备文件，不创建标签或上传。
+
+从下一版起，每个正式版本使用独立的 `v主版本.次版本.修订号` 标签。手动附件只选该目录中的两份文件。源码使用 GitHub 按标签生成的 ZIP 或 tar.gz，复核版本时以标签指向的提交为准。1.5.2 及更早的发布保留原来的附件和校验文件。

@@ -34,6 +34,6 @@ NS2 零持久化缓存，允许受严格限制的临时阅读缓冲。所有响�
 
 ## 构建与分发
 
-Release 的调试开关关闭。为兼容既有用户，本版本仍使用早期本地调试证书签名。该签名身份与应用调试开关各自独立。维护者应离线保护原密钥与备份，任何私钥和口令均不进入仓库。安装前核对 [测试报告](docs/测试报告.md)中的 APK 与证书摘要。自行构建时请使用自己的签名并单独管理密钥。
+Release 的调试开关关闭。为兼容既有用户，本版本仍使用早期本地调试证书签名。该签名身份与应用调试开关各自独立。维护者应离线保护原密钥与备份，任何私钥和口令均不进入仓库。安装前请[核对 APK 校验值与签名证书](docs/BUILD.md#校验安装包)。自行构建时请使用自己的签名并单独管理密钥。
 
 相关参考见 [Android 可调试标记说明](https://developer.android.com/privacy-and-security/risks/android-debuggable)、[Android 日志风险说明](https://developer.android.com/privacy-and-security/risks/log-info-disclosure)和 [GitHub 敏感信息清理说明](https://docs.github.com/en/authentication/keeping-your-account-and-data-secure/removing-sensitive-data-from-a-repository)。

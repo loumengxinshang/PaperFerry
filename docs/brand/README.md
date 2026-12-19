@@ -9,7 +9,7 @@ Let stories reach another screen.
 
 「纸」承载文字、漫画和故事。「渡」是从一块屏幕抵达另一块屏幕。折纸船的上半部像展开的书页，下半部是船身。图标在浅色和深色背景上都使用深墨青底。系统主题图标和通知使用单色轮廓。
 
-<img src="brand/paperferry.svg" width="96" alt="纸渡彩色标志"> <img src="brand/mono.svg" width="96" alt="单色折纸船">
+<img src="paperferry.svg" width="96" alt="纸渡彩色标志"> <img src="mono.svg" width="96" alt="单色折纸船">
 
 | 元素 | 参考色 | 用途 |
 |---|---|---|
@@ -25,8 +25,8 @@ Let stories reach another screen.
 - **连接**　位置在页面真正显示后确认，设备各自保留适合自己的阅读方式。
 - **纯粹**　界面把空间留给内容。品牌标志出现在书房、连接页和书架，阅读画面不加水印。
 
-## 当前与以后
+## 阅读场景
 
-1.5.0 支持 Android 本机阅读和 Nintendo Switch 2 热点阅读，重点为 PDF、图片漫画和条漫。TXT 目前仅建索引。
+纸渡支持 Android 本机阅读和 Nintendo Switch 2 热点阅读，重点为 PDF、图片漫画和条漫。TXT 目前仅建索引。
 
-后续方向包括小说正文、TXT 与 EPUB 阅读、统一的私人书库，以及平板、电脑、其他掌机和电子墨水屏的适配。以上为探索方向，尚未作为本版功能交付。
+[返回首页](../../README.md) · [使用指南](../使用指南.md)
