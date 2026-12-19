@@ -26,7 +26,9 @@ public final class NovelActivity extends Activity {
     private String volume;
     private volatile boolean disposed;
     private boolean immersive=true,awake=true,keys=true,paused,menu;
-    private int brightness;
+    private volatile int brightness;
+    private int orientation=-1,volumeInterval=240;
+    private boolean volumeReverse;
     private long lastVolumeKey;
     private void display(){
         if(disposed||web==null)return;
@@ -55,9 +57,9 @@ public final class NovelActivity extends Activity {
         int code=e.getKeyCode();
         if(!disposed&&web!=null&&!paused&&keys&&!menu&&
                 (code==KeyEvent.KEYCODE_VOLUME_UP||code==KeyEvent.KEYCODE_VOLUME_DOWN)){
-            if(e.getAction()==KeyEvent.ACTION_DOWN&&(e.getRepeatCount()==0||e.getEventTime()-lastVolumeKey>=240)){
+            if(e.getAction()==KeyEvent.ACTION_DOWN&&(e.getRepeatCount()==0||e.getEventTime()-lastVolumeKey>=volumeInterval)){
                 lastVolumeKey=e.getEventTime();
-                String action=code==KeyEvent.KEYCODE_VOLUME_DOWN?"next":"prev";
+                String action=(code==KeyEvent.KEYCODE_VOLUME_DOWN)!=volumeReverse?"next":"prev";
                 web.evaluateJavascript("window.PaperNovel && PaperNovel.key('"+action+"',false,'volume')",null);
             }
             return true;
@@ -135,6 +137,28 @@ public final class NovelActivity extends Activity {
                 immersive=full;awake=on;keys=volumeKeys;brightness=Math.max(0,Math.min(100,level));display();
             });
         }
+        @JavascriptInterface public int currentLight(){
+            if(brightness>0)return brightness;
+            int value=android.provider.Settings.System.getInt(getContentResolver(),
+                    android.provider.Settings.System.SCREEN_BRIGHTNESS,191);
+            return Math.round(Math.max(1,Math.min(255,value))*100f/255);
+        }
+        @JavascriptInterface public void readingKeys(boolean swap,int speed,int lock){
+            ui.post(()->{
+                if(disposed)return;
+                volumeReverse=swap;
+                volumeInterval=speed==0?420:speed==2?135:240;
+                if(lock==orientation)return;
+                orientation=lock;
+                int mode=lock==1?android.content.pm.ActivityInfo.SCREEN_ORIENTATION_SENSOR_PORTRAIT:
+                        lock==2?android.content.pm.ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE:
+                                android.content.pm.ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED;
+                if(getRequestedOrientation()!=mode)setRequestedOrientation(mode);
+            });
+        }
+        @JavascriptInterface public void metric(String name,int ms,int count,int code){
+            if(!disposed&&name!=null)store.log.novel("phone",name,ms,count,code);
+        }
         @JavascriptInterface public int battery(){
             BatteryManager b=getSystemService(BatteryManager.class);
             return b==null?-1:b.getIntProperty(BatteryManager.BATTERY_PROPERTY_CAPACITY);
@@ -155,7 +179,12 @@ public final class NovelActivity extends Activity {
     }
     @Override protected void onPause(){
         paused=true;display();
-        if(web!=null){web.evaluateJavascript("window.PaperNovel && PaperNovel.pause()",null);web.onPause();}
+        if(web!=null){
+            // Let the page submit its last scroll anchor before suspending the WebView.
+            web.evaluateJavascript("window.PaperNovel && PaperNovel.pause()",result->{
+                if(paused&&!disposed&&web!=null)web.onPause();
+            });
+        }
         queue.execute(()->{if(session!=null)session.pause();});super.onPause();
     }
     @Override protected void onResume(){

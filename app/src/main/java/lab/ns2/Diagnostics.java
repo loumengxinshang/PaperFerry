@@ -15,7 +15,7 @@ import static lab.ns2.Reading.put;
 final class Diagnostics {
     static final Diagnostics OFF=new Diagnostics(null,false,false);
     static final long DAY=86400000L, LIMIT=20L<<20, SEGMENT=256L<<10;
-    static final String[] CATEGORIES={"phone","ns2","network","performance","cache","sync","time","errors"};
+    static final String[] CATEGORIES={"phone","ns2","network","performance","cache","sync","time","errors","novel"};
     static final String[] SCOPES={"全部保留日志","最近 24 小时","最近一次会话"};
     static final String[] DEVICES={"双端","手机","NS2"};
     final File dir;
@@ -50,9 +50,18 @@ final class Diagnostics {
         if(value.matches("v[0-9]{10,15}-[0-9]{1,9}"))return "v"+value.substring(value.indexOf('-')+1);
         return value.matches("(warm|scroll|strip|v|lens|hd|cover|preview)[0-9]{0,10}")?value:"";
     }
+    // Novel events carry numeric fields only. Never accept a title, path or excerpt.
+    void novel(String side,String name,long ms,int count,int code){
+        if(!enabled||!name.matches("novelTurn|novelBlock|novelLayout|novelSaveError|novelPicture|novelRelease|novelInput"))return;
+        event(side,"novel",name,"ms",Math.min(600000,Math.max(0,ms)),
+                "count",Math.min(1000000,Math.max(0,count)),"code",Math.min(99,Math.max(0,code)));
+    }
     void remote(String reader,JSONObject input){
         if(!enabled)return;
         String name=input.optString("event");
+        if(name.startsWith("novel")){
+            novel("ns",name,input.optLong("ms"),input.optInt("count"),input.optInt("code"));return;
+        }
         String category;
         if(name.matches("buffer|purge|pressure"))category="cache";
         else if(name.matches("raster|wait|scroll|frame|input|release|merged|hit|gap"))category="performance";
@@ -124,6 +133,7 @@ final class Diagnostics {
     static final class Stats {
         long bytes,start,last,nsLast,first,frames,waits,longest,gaps,gapMs,gapHeight,errors,marks,phone,ns,peak;
         int sessions;
+        long novelTurns,novelMs,novelMax,novelRequests,novelHits,novelSaves;
         void session(JSONObject r){
             long at=r.optLong("at");
             if(r.optString("event").equals("join")){start=at;sessions++;}
@@ -133,6 +143,16 @@ final class Diagnostics {
         void count(JSONObject r){
             String event=r.optString("event");
             switch(event){
+                case "novelTurn":
+                    novelTurns++;novelMs+=r.optLong("ms");
+                    novelMax=Math.max(novelMax,r.optLong("ms"));break;
+                case "novelBlock":
+                    if(r.optInt("code")!=3){
+                        novelRequests++;
+                        if(r.optInt("code")==1)novelHits++;
+                    }
+                    break;
+                case "novelSaveError":novelSaves++;break;
                 case "serviceStart":stage="网页已启动";lastError="";break;
                 case "proxyStart":stage="认证代理已启动";break;
                 case "portalSent":stage="已发送认证响应";break;
@@ -187,6 +207,10 @@ final class Diagnostics {
                 "\n手机事件 "+s.phone+" · NS2 事件 "+s.ns+" · 异常 "+s.errors+" · 问题标记 "+s.marks+
                 "\n图片加载 "+s.frames+" · 等待 "+s.waits+" 次 · 最长 "+s.longest+" ms · 预读峰值估算 "+s.peak+" 字节"+
                 "\n加载空位 "+s.gaps+" 次 · 最大高度 "+s.gapHeight+" px · 累计 "+s.gapMs+" ms"+
+                "\n小说翻页 "+s.novelTurns+" 次 · 平均 "+s.novelMs/Math.max(1,s.novelTurns)+" ms · 最长 "+s.novelMax+" ms"+
+                "\n小说已预读命中 "+s.novelHits+" / "+s.novelRequests+" 次正文块切换（含打开） · 进度未确认 "+s.novelSaves+" 次"+
+                "\nnovel.jsonl 中 novelTurn 计至下一次绘制回调，novelInput 记录按键响应。novelBlock 的 code 从 0 到 3 依次为按需、命中、等待预读、预读完成。"+
+                "\nnovelSaveError 的 code 1 为进度冲突，2 为请求失败。novelLayout、novelPicture、novelRelease 分别记录排版、插图和缓冲释放。"+
                 "\n记录区间 "+(s.first==0?"无记录":new Date(s.first)+" 至 "+new Date(s.last))+
                 "\n按 category 分文件，side 为 phone 或 ns。at 是手机记录时间，clock 是浏览器单调时钟，耗时均为毫秒。"+
                 "\naction 关联同一交互，trace 关联图带请求与手机渲染。source 取 1 触摸、2 摇杆、3 方向键。最近一次会话自最后一次 NS2 加入起算，无连接时包含全部。"+

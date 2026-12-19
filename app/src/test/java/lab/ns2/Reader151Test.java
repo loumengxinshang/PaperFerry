@@ -431,6 +431,23 @@ public class Reader151Test {
         }
         return out;
     }
+    @Test public void novelMetricsAreExportedWithoutContent()throws Exception{
+        Diagnostics log=new Diagnostics(Files.createTempDirectory("pf-novel-log").toFile(),true,false);
+        log.novel("phone","novelLayout",16,2,2);
+        log.remote("private",obj("event","novelTurn","ms",35,"count",3,"chapter","private","excerpt","secret text"));
+        log.remote("private",obj("event","novelBlock","code",1,"path","private"));
+        log.remote("private",obj("event","novelUntrusted","ms",60));
+        log.novel("phone","novelSaveError",0,0,2);
+        Map<String,String> data=archive(log,0,0);
+        String items=data.get("novel.jsonl");
+        assertTrue(items.contains("novelTurn")&&items.contains("novelLayout"));
+        assertFalse(items.contains("private")||items.contains("secret")||items.contains("Untrusted"));
+        assertTrue(data.get("summary.txt").contains("平均 35 ms"));
+        assertTrue(data.get("summary.txt").contains("已预读命中 1 / 1"));
+        assertFalse(archive(log,0,1).get("novel.jsonl").contains("novelTurn"));
+        assertFalse(archive(log,0,2).get("novel.jsonl").contains("novelLayout"));
+        log.clear();
+    }
     @Test public void logsAreOrderedFilteredAnonymousAndClearable()throws Exception{
         File folder=Files.createTempDirectory("pf-log").toFile();
         Diagnostics log=new Diagnostics(folder,true,false);
@@ -446,7 +463,7 @@ public class Reader151Test {
         log.remote("secret",obj("event","frame","ms",120));
         log.failure("coverError",new IOException("secret.jpg"));
         Map<String,String> all=archive(log,0,0);
-        assertEquals(10,all.size());
+        assertEquals(11,all.size());
         assertTrue(all.get("performance.jsonl").contains("scroll38"));
         assertFalse(all.get("performance.jsonl").contains("frame"));
         assertTrue(all.get("summary.txt").contains("123 ms"));

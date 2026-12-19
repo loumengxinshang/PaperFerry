@@ -73,13 +73,13 @@ function engine(cfg,dispatch,observe,map){
             trace({time:t,start:g.start,physical:src,logical:n,decision:'merged',op:g.info.op});
             return g.used;
         }
-        g=groups[n]={start:t,pulse:t,name:n,action:map?map(n,row.action):row.action,seen:{},next:t+cfg.delay,src:src};
+        g=groups[n]={start:t,pulse:t,name:n,action:map?map(n,row.action):row.action,seen:{},next:t+(cfg.novelSpeed===undefined?cfg.delay:440),src:src};
         held[src]=g;g.seen[src]=true;
         emit(g,'press',t,src);
         return g.used;
     }
     function tick(t){
-        if(!cfg.repeat)return;
+        if(!cfg.repeat&&cfg.novelSpeed===undefined)return;
         Object.keys(groups).forEach(function(n){
             var g=groups[n];
             var zoom=/^(in|out)$/.test(g.action)&&!cfg.novelMenu&&(cfg.zoomRepeat||cfg.novelSpeed!==undefined);
@@ -87,7 +87,7 @@ function engine(cfg,dispatch,observe,map){
             // A missing keyup must not run forever. Gamepad state is sampled every tick.
             if(g.src.charAt(0)==='k'&&!g.seen[cfg.keys[n].pad]&&t-g.pulse>Math.max(850,cfg.delay+100)){g.next=0;return;}
             var duration=t-g.start;
-            g.next=t+(zoom?180:cfg.novelSpeed!==undefined?(cfg.novelMenu?125:[400,225,115][cfg.novelSpeed]):cfg.vertical&&/^(up|down)$/.test(g.action)?60:cfg.accelerate?
+            g.next=t+(zoom?(cfg.novelRate===undefined?180:[280,180,110][cfg.novelRate]):cfg.novelSpeed!==undefined?(cfg.novelMenu?125:[400,225,115][cfg.novelSpeed]):cfg.vertical&&/^(up|down)$/.test(g.action)?60:cfg.accelerate?
                 Math.max(150,cfg.interval*(duration>=3000?.375:duration>=1500?.625:1)):cfg.interval);
             emit(g,'repeat',t,g.src);
         });

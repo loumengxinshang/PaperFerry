@@ -183,6 +183,22 @@ public class NovelTest {
         assertThrows(LabServer.Bad.class,()->store.settings(settings));
         assertEquals("in",store.settings().getJSONObject("keys").getJSONObject("L").getString("action"));
     }
+    @Test public void readingControlsPersistIndependentlyWithBoundedRanges()throws Exception{
+        JSONObject settings=Fiction.style(obj("hand",2,"turnAxis",2,"textRate",0,"volumeRate",2,
+                "volumeReverse",1,"orientation",2,"autoSeconds",75,"quiet",1,"dark",1,"marginRight",12,
+                "outerSplit",1,"fastSkip",2,"autoClock",0,"autoRunning",1));
+        db.novelStyle("phone",settings);
+        JSONObject result=db.novelStyle("phone");
+        assertEquals(75,result.getInt("autoSeconds"));
+        assertFalse(result.has("autoRunning"));
+        assertEquals(1,result.getInt("dark"));
+        assertEquals(12,result.getInt("marginRight"));
+        assertFalse(db.novelStyle("ns").has("hand"));
+        for(String key:new String[]{"hand","orientation","turnAxis","textRate","volumeRate","fastSkip"})
+            assertThrows(IllegalArgumentException.class,()->Fiction.style(obj(key,3)));
+        assertThrows(IllegalArgumentException.class,()->Fiction.style(obj("autoSeconds",2)));
+        assertThrows(IllegalArgumentException.class,()->Fiction.style(obj("autoSeconds",301)));
+    }
     @Test public void independentNovelDisplayOptions()throws Exception{
         JSONObject settings=Fiction.style(obj("size",32,"nightFollow",0,"remaining",1,"vertical",0,
                 "inkVersion",1,"swipeLight",1,"animation",2,"lite",0));

@@ -136,6 +136,7 @@ function release(event){
     if(event.decision==='merged'&&S.reading)S.report('merged',{source:3},true);
     if(event.decision==='merged'&&scrollKey&&event.logical===scrollKey.name&&event.physical.charAt(0)!=='k')scrollKey.pad=true;
     if(event.decision!=='release'||event.padDown)return;
+    if(S.novel){PaperNovel.releaseKey(event.logical);return;}
     if(R.batch&&R.batch.req.repeat)S.cancel('release');
     var own=presses[event.logical];
     if(own&&own.at===event.start){

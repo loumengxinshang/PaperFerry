@@ -928,7 +928,7 @@ final class Studio extends Ui {
         setting(status,"详细性能诊断",log.verbose?"开启":"关闭",()->{
             log.verbose=!log.verbose;options.edit().putBoolean("logDetails",log.verbose).apply();redraw();
         });
-        note(status,"手机保存最近 7 天的记录，最多 20 MB。NS2 实时发送，断线不补传。详细诊断会增加网络请求。");
+        note(status,"手机保存最近 7 天的记录，最多 20 MB。NS2 实时发送，断线不补传。详细诊断会增加网络请求。小说翻页、预读、排版与进度异常见 novel.jsonl，日志不包含正文或书签摘录。");
         setting(status,"标记刚刚发生的问题","记录时间",()->{
             if(!log.enabled){toast("请先开启日志记录");return;}
             log.phone("phone","markProblem");toast("已标记当前时间");redraw();
