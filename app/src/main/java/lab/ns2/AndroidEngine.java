@@ -21,6 +21,7 @@ final class AndroidEngine implements Engine {
     AndroidEngine(ContentResolver resolver,File cache){this.resolver=resolver;this.cache=cache;}
     @Override public File privateCache(File root){return cache==null?root:cache;}
     @Override public InputStream text(Volume volume)throws IOException{
+        if(GuideSamples.story(volume.entry(1).uri))return GuideSamples.text();
         Uri uri=Uri.parse(volume.entry(1).uri);
         if(!"content".equals(uri.getScheme()))throw new FileNotFoundException();
         InputStream stream=resolver.openInputStream(uri);
@@ -144,7 +145,8 @@ final class AndroidEngine implements Engine {
                 region.width()/(sample*2)>=out[0]&&region.height()/(sample*2)>=out[1]))sample*=2;
         o.inSampleSize=sample;
         Bitmap raw=null;
-        if(region.left==0&&region.right==w&&first==0&&last==h){
+        if(GuideSamples.picture(e.uri))raw=GuideSamples.draw(e.uri,region,sample);
+        else if(region.left==0&&region.right==w&&first==0&&last==h){
             Uri uri=Uri.parse(e.uri);
             if(!"content".equals(uri.getScheme()))throw new FileNotFoundException();
             try(InputStream source=resolver.openInputStream(uri)){

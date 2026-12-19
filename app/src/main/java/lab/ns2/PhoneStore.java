@@ -221,6 +221,7 @@ final class PhoneStore {
                     }catch(Exception e){if(!had)release(add);throw e;}
                 }
                 for(Source src:roots){
+                    if(GuideSamples.source(src.tree))continue;
                     Uri tree=Uri.parse(src.tree);
                     try{
                         if(!granted(tree))throw new SecurityException();
@@ -276,7 +277,7 @@ final class PhoneStore {
     // distinct local directory can receive exports. Source grants stay read-only.
     void export(Uri tree,String file,String mime,WriterTask writer)throws Exception{
         Set<Uri> protectedTrees=new HashSet<>();
-        for(Source source:await().index.sources)if(!NOVEL_FILE.equals(source.mode))protectedTrees.add(Uri.parse(source.tree));
+        for(Source source:await().index.sources)if(!GuideSamples.source(source.tree)&&!NOVEL_FILE.equals(source.mode))protectedTrees.add(Uri.parse(source.tree));
         for(UriPermission p:resolver.getPersistedUriPermissions())if(p.isReadPermission()&&DocumentsContract.isTreeUri(p.getUri()))
             protectedTrees.add(p.getUri());
         String dest=destination(tree,protectedTrees);

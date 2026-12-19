@@ -82,9 +82,11 @@ final class Studio extends Ui {
             if(points!=null)offsets.addAll(points);
         }
         services=new Services(this);
+        if(page.equals("guide"))services.wizard.restore(state);
         mount();reload();
     }
     void save(Bundle b){
+        if(page.equals("guide"))services.wizard.save(b);
         b.putString("statsBook",times.book);
         b.putString("screen",page);b.putString("focus",focus);b.putString("category",category);b.putString("search",search);
         b.putString("bookGroup",group);b.putInt("filter",filter);b.putString("importMode",importMode);
@@ -106,6 +108,7 @@ final class Studio extends Ui {
         main.setContentView(root);bars(root);draw(false,ready?scroll.getScrollY():restoreY);
     }
     void resume(){
+        services.wizard.resume();
         if(ready&&seen!=lib.phoneGeneration)reload();
         recoverCovers();
     }
@@ -205,6 +208,7 @@ final class Studio extends Ui {
         trail.clear();offsets.clear();batch=false;selected.clear();page=to;draw(true,y);
     }
     boolean back(){
+        if(page.equals("guide")&&services.wizard.back())return true;
         if(batch){batch=false;selected.clear();draw(false,scroll.getScrollY());return true;}
         if(!trail.isEmpty()){
             Art origin=page.equals("detail")?destination:null;
@@ -231,7 +235,7 @@ final class Studio extends Ui {
     void draw(boolean transition,int y){
         progressText.clear();heroProgress=null;volumeProgress=null;times.reset();
         if(!live())return;
-        theme();bars(root);root.setBackgroundColor(bg);bar.setBackgroundColor(nav);
+        theme();bars(root);root.setBackgroundColor(bg);bar.setBackgroundColor(nav);bar.setElevation(dp(5));
         services.clear();scanState=null;results=null;destination=null;
         int side=Math.max(18,(width()-760)/2);
         content.setPadding(dp(side),dp(15),dp(side),dp(30));
@@ -244,7 +248,7 @@ final class Studio extends Ui {
         }
         String section=trail.isEmpty()?page:trail.peekLast();
         String[] destinations={"home","library","service","settings"};
-        for(int i=0;i<destinations.length;i++){
+        for(int i=0;!page.equals("guide")&&i<destinations.length;i++){
             String to=destinations[i];boolean active=to.equals(section);
             LinearLayout button=group(bar,false,0);flex(button);button.setGravity(Gravity.CENTER);padding(button,4,5);
             int color=active?accent:muted;
@@ -262,7 +266,7 @@ final class Studio extends Ui {
             case "bookmarks":bookmarks(focus);break;
             case "service":services.panel();break;
             case "remote":services.remote();break;
-            case "guide":services.guide();break;
+            case "guide":services.wizard.show();break;
             case "settings":settings();break;
             case "time":times.panel(false);break;
             case "bookTime":times.panel(true);break;
@@ -767,6 +771,11 @@ final class Studio extends Ui {
         for(Catalog.Source s:lib.index.sources){
             LinearLayout source=tile(content);
             label(source,s.title,17,fg,true);
+            if(GuideSamples.source(s.tree)){
+                setting(source,"移除试读示例","内置",()->confirm("移除《"+s.title+"》？","只移除此示例，保留阅读进度。","移除",
+                        ()->mutate(()->lib.remove(s.tree),null)));
+                continue;
+            }
             note(source,s.files.size()+" 个文件 · "+(s.scanned==0?"尚未完成":android.text.format.DateFormat.format("MM-dd HH:mm",s.scanned))+
                     " · "+modeName(s.mode));
             if(!s.issue.isEmpty())note(source,s.issue).setTextColor(alert);

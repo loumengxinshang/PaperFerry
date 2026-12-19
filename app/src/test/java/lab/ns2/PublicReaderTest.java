@@ -27,7 +27,7 @@ public class PublicReaderTest {
             shadowOf(Looper.getMainLooper()).idle();
             assertNotNull(a.getWindow().getDecorView());
             assertEquals("lab.ns2.browser",a.getPackageName());
-            assertEquals("2.0.7",LabServer.VERSION);
+            assertEquals("2.0.8",LabServer.VERSION);
             assertNull(LabService.server);
         }
     }
@@ -35,13 +35,15 @@ public class PublicReaderTest {
         try(org.robolectric.android.controller.ActivityController<MainActivity> c=Robolectric.buildActivity(MainActivity.class).setup()){
             Studio ui=c.get().studio;
             ui.tab("service");
-            android.view.View guide=ImportTest.find(ui.content,"连接指南与常见问题");
+            android.view.View guide=ImportTest.find(ui.content,"连接向导");
             assertNotNull(guide);
             assertTrue(((android.view.View)guide.getParent()).performClick());
-            assertNotNull(ImportTest.find(ui.content,"刚打开就提示「无法使用该功能」"));
-            assertNotNull(ImportTest.find(ui.content,"2　打开 Nintendo eShop，等商店页面加载后退出。"));
-            assertNotNull(ImportTest.find(ui.content,"阅读约 20 分钟后窗口关闭"));
-            assertTrue(ImportTest.find(ui.content,"返回服务").performClick());
+            assertNotNull(ImportTest.find(ui.content,"先打开手机热点"));
+            assertTrue(ImportTest.find(ui.content,"遇到问题").performClick());
+            assertNull(ImportTest.find(ui.content,"刚打开就提示「无法使用该功能」"));
+            assertNull(ImportTest.find(ui.content,"读了约 20 分钟，窗口关了"));
+            assertTrue(ImportTest.find(ui.bar,"回到刚才的步骤").performClick());
+            assertTrue(ui.back());
             assertNotNull(ImportTest.find(ui.content,"运行自检"));
             assertNull(LabService.server);
         }

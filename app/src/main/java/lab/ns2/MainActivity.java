@@ -53,7 +53,7 @@ public final class MainActivity extends Activity {
             if(server!=null&&server.hub!=null)server.hub.bands.clear();
         }
     }
-    @Override protected void onPause(){db.log.phone("phone","pause");ui.removeCallbacks(tick);super.onPause();}
+    @Override protected void onPause(){db.log.phone("phone","pause");ui.removeCallbacks(tick);studio.services.wizard.pause();super.onPause();}
     @Override public void onBackPressed(){if(!studio.back())super.onBackPressed();}
     void launch(Intent intent){
         try{

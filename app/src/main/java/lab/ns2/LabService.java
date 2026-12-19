@@ -168,6 +168,9 @@ public final class LabService extends Service {
         };
         LabServer fresh=new LabServer(assets,records(this),obj(),plan.port,plan.ip.equals("127.0.0.1"),PhoneStore.get(this).await());
         fresh.hub.clock=SystemClock::elapsedRealtime;
+        fresh.hub.onOpened=(address,port)->{
+            if(server==fresh&&!stopping)ConnectionGuide.remember(p,address,port);
+        };
         fresh.listenerLost=()->changed("监听中断");
         return fresh;
     }

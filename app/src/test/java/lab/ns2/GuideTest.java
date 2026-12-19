@@ -1,0 +1,197 @@
+package lab.ns2;
+
+import android.os.Bundle;
+import android.view.*;
+import android.widget.TextView;
+import java.io.*;
+import java.nio.file.Files;
+import java.util.*;
+import org.junit.*;
+import org.junit.runner.RunWith;
+import org.robolectric.*;
+import org.robolectric.annotation.*;
+import static lab.ns2.ImportTest.*;
+import static lab.ns2.Records.obj;
+import static org.junit.Assert.*;
+
+@RunWith(RobolectricTestRunner.class)
+@Config(sdk=35)
+@LooperMode(LooperMode.Mode.PAUSED)
+public class GuideTest {
+    static final String LOCKED="刚打开就提示「无法使用该功能」";
+    static final String WINDOW="读了约 20 分钟，窗口关了";
+    static final String IP="192.168.43.1";
+    static String text(View v){
+        StringBuilder b=new StringBuilder(Objects.toString(v.getContentDescription(),""));
+        if(v instanceof TextView)b.append(((TextView)v).getText());
+        if(v instanceof ViewGroup){
+            ViewGroup g=(ViewGroup)v;
+            for(int i=0;i<g.getChildCount();i++)b.append(text(g.getChildAt(i)));
+        }
+        return b.toString();
+    }
+    static void clean(Studio s){
+        String ui=text(s.root);
+        for(String forbidden:new String[]{"eShop","风控","无法使用该功能"})assertFalse(ui,ui.contains(forbidden));
+    }
+    static void tap(Studio s,String label){
+        View v=find(s.root,label);assertNotNull(label+" in "+text(s.root),v);
+        if(!v.isClickable())v=(View)v.getParent();
+        if(v instanceof android.widget.CheckBox){v.performClick();return;}
+        assertTrue(label,v.performClick());
+    }
+    @Test public void firstRunHidesRecoveryEvenAfterFailuresAndRestore()throws Exception{
+        try(org.robolectric.android.controller.ActivityController<MainActivity> c=Robolectric.buildActivity(MainActivity.class).setup()){
+            Studio s=c.get().studio;
+            await(()->s.ready);
+            s.options.edit().putString("proxyIp",IP).putInt("proxyPort",9999).apply();
+            s.tab("home");clean(s);tap(s,"第一次连接 Switch 2？查看引导");clean(s);
+            tap(s,"遇到问题");clean(s);tap(s,"找不到代理设置");clean(s);
+            tap(s,"遇到问题");tap(s,"保存后没有出现登录提示");
+            await(()->find(s.content,"检查手机服务")!=null);
+            clean(s);tap(s,"遇到问题");clean(s);tap(s,"回到刚才的步骤");
+            Bundle state=new Bundle();s.save(state);
+            Studio restored=new Studio(c.get(),state);await(()->restored.ready);
+            assertEquals("guide",restored.page);tap(restored,"遇到问题");clean(restored);
+            assertFalse(restored.services.wizard.known());
+        }
+    }
+    @Test public void onlyExplicitChoiceOnSubsequentAttemptOpensRecovery()throws Exception{
+        try(org.robolectric.android.controller.ActivityController<MainActivity> c=Robolectric.buildActivity(MainActivity.class).setup()){
+            Studio s=c.get().studio;await(()->s.ready);
+            s.go("guide");
+            ConnectionGuide.remember(s.options,IP,9585);
+            s.redraw();tap(s,"遇到问题");clean(s); // still the first attempt
+            s.tab("home");
+            assertNull(find(s.content,"第一次连接 Switch 2？查看引导"));
+            s.go("guide");clean(s);tap(s,"遇到问题");
+            assertFalse(text(s.root).contains("eShop"));
+            tap(s,WINDOW);clean(s);assertTrue(text(s.root).contains("继续阅读"));
+            assertTrue(s.back());tap(s,LOCKED);assertTrue(text(s.root).contains("Nintendo eShop"));
+            assertTrue(text(s.root).contains("恢复代理设置"));
+            Bundle state=new Bundle();s.save(state);
+            assertTrue(s.back());assertFalse(text(s.root).contains("eShop"));
+            Studio restored=new Studio(c.get(),state);await(()->restored.ready);
+            clean(restored);
+        }
+    }
+    @Test public void staleHistoryDoesNotAuthorizeRecoveryAndDiagnosticsDoNotTriggerIt()throws Exception{
+        try(org.robolectric.android.controller.ActivityController<MainActivity> c=Robolectric.buildActivity(MainActivity.class).setup()){
+            Studio s=c.get().studio;await(()->s.ready);
+            ConnectionGuide.remember(s.options,IP,9555);s.go("guide");tap(s,"遇到问题");
+            tap(s,"保存后没有出现登录提示");
+            await(()->find(s.content,"检查手机服务")!=null);clean(s);
+            tap(s,"遇到问题");assertFalse(text(s.root).contains("eShop"));
+            s.options.edit().clear().commit();s.redraw();clean(s);
+            tap(s,"回到刚才的步骤");clean(s);
+        }
+    }
+    @Test public void candidatesIgnoreMobileAndVpnAndDontGuessOnAmbiguity(){
+        Map<String,String> local=new LinkedHashMap<>();
+        local.put("10.2.3.4","rmnet_data0");local.put("10.3.1.2","tun0");
+        local.put("169.254.0.3","ap1");local.put("192.168.0.36","wlan0");local.put(IP,"ap0");
+        Map<String,String> allowed=ConnectionGuide.gateways(local);
+        assertEquals(2,allowed.size());
+        assertEquals(IP,ConnectionGuide.suggest(allowed,Collections.singletonList("192.168.0.36"),"192.168.0.36"));
+        allowed.put("172.18.10.1","swlan0");
+        assertEquals("",ConnectionGuide.suggest(allowed,null,""));
+        assertEquals("",ConnectionGuide.suggest(allowed,new ArrayList<>(),IP));
+        assertEquals("",ConnectionGuide.suggest(Collections.emptyMap(),null,IP));
+    }
+    @Test public void noConfirmationFromOtherClientsOrIncompletePages()throws Exception{
+        Library db=PhoneStore.get(RuntimeEnvironment.getApplication()).await();
+        try(ReaderHub hub=new ReaderHub(db)){
+            List<String> hits=new ArrayList<>();
+            hub.onOpened=(ip,port)->hits.add(ip+":"+port);
+            hub.arrival("a","pad",IP,9876);hub.landing("a","page-1","other","test");
+            String direct=hub.request("other",obj("op","join","run",1)).getString("id");
+            hub.request("other",obj("op","poll","id",direct,"poll",1,"scene","home","visible",true));
+            assertFalse(hub.portalOnline());
+            hub.arrival("b","pad",IP,9876);hub.landing("b","page-2","pad","test");
+            String valid=hub.request("pad",obj("op","join","run",2)).getString("id");
+            hub.request("pad",obj("op","poll","id",valid,"poll",1,"scene","home","visible",false));
+            hub.request("pad",obj("op","poll","id",valid,"poll",2,"scene","home","busy",true,"visible",true));
+            hub.request("pad",obj("op","poll","id",valid,"poll",3,"scene","home"));
+            hub.request("pad",obj("op","poll","id",valid,"poll",4,"visible",true));
+            assertTrue(hits.isEmpty());assertFalse(hub.portalOnline());
+            for(int seq=5;seq<8;seq++)hub.request("pad",obj("op","poll","id",valid,"poll",seq,"scene","novel","busy",true,"visible",true));
+            assertTrue(hub.portalOnline());assertEquals(Collections.singletonList(IP+":9876"),hits);
+            hub.request("pad",obj("op","leave","id",valid));assertFalse(hub.portalOnline());
+        }
+    }
+
+    private static String local(String ip,int port,String host,String url)throws IOException{
+        try(java.net.Socket socket=new java.net.Socket(ip,port,java.net.InetAddress.getByName("127.0.0.1"),0)){
+            socket.setSoTimeout(3000);
+            socket.getOutputStream().write(("GET "+url+" HTTP/1.1\r\nHost: "+host+"\r\nUser-Agent: guide-test\r\n\r\n").getBytes("UTF-8"));
+            ByteArrayOutputStream out=new ByteArrayOutputStream();byte[] buffer=new byte[4096];
+            int count;while((count=socket.getInputStream().read(buffer))>0)out.write(buffer,0,count);
+            return out.toString("UTF-8");
+        }
+    }
+    @Test @Config(qualifiers="zh-rCN-w320dp-h640dp-night")
+    public void runningProxyShowsRealPortAndWaitsForVisibleShelf()throws Exception{
+        try(org.robolectric.android.controller.ActivityController<MainActivity> c=Robolectric.buildActivity(MainActivity.class).setup()){
+            MainActivity a=c.get();Studio s=a.studio;await(()->s.ready);
+            LabServer.Assets assets=new LabServer.Assets(){
+                public InputStream open(String name)throws IOException{return a.getAssets().open(name);}
+                public long size(String name)throws IOException{try(InputStream in=open(name)){return in.available();}}
+            };
+            try(LabServer web=new LabServer(assets,a.db,obj(),0,true,s.lib)){
+                LabService.server=web;
+                Portal p=web.portal=new Portal(web,a.db,"127.0.0.2",0,new Portal.Config(0,4));
+                web.hub.onOpened=(addr,port)->ConnectionGuide.remember(s.options,addr,port);
+                assertTrue(Services.ping(web));assertFalse(s.services.wizard.known());
+                s.go("guide");assertNotNull(find(s.content,"在主机上填写代理"));
+                assertNotNull(find(s.content,p.address));assertNotNull(find(s.content,String.valueOf(p.port)));
+                assertFalse(text(s.content).contains("/shelf"));clean(s);
+                tap(s,"填写时保持手机亮屏");assertTrue(s.content.getKeepScreenOn());
+                tap(s,"查看连接进度");assertFalse(s.content.getKeepScreenOn());
+                String reply=local(p.address,p.port,"ctest.cdn.nintendo.net","/");
+                assertTrue(reply,reply.startsWith("HTTP/1.1 302"));
+                await(()->web.hub.connection().done==2);
+                s.tick();clean(s);assertNotNull(find(s.content,"请在主机上点 OK"));
+                tap(s,"遇到问题");clean(s);tap(s,"回到刚才的步骤");clean(s);
+                String route=reply.substring(reply.indexOf("/shelf?entry=")).split("\r\n")[0];
+                String html=local("127.0.0.1",web.port,"127.0.0.1:"+web.port,route);
+                assertTrue(html.contains("data-run=\""+web.session+"-"));
+                String run=html.split("data-run=\"")[1].split("\"")[0];
+                long doc=Long.parseLong(run.substring(run.lastIndexOf('-')+1));
+                String id=web.hub.request("127.0.0.1",obj("op","join","run",doc)).getString("id");
+                s.tick();assertNotNull(find(s.content,"正在打开书架"));clean(s);
+                assertFalse(s.services.wizard.known());
+                web.hub.request("127.0.0.1",obj("op","poll","id",id,"poll",1,"scene","home","visible",true));
+                s.tick();assertTrue(s.services.wizard.known());assertNotNull(find(s.content,"已连接到 Switch 2"));
+                assertNotNull(find(s.bar,"试读小说《晚渡》"));assertNotNull(find(s.content,"试读漫画《纸船》"));
+                assertTrue(s.lib.index.sources.isEmpty());
+                web.hub.request("127.0.0.1",obj("op","poll","id",id,"poll",2,"scene","home","visible",false));
+                s.tick();tap(s,"遇到问题");clean(s);tap(s,"回到刚才的步骤");clean(s);
+                web.hub.request("127.0.0.1",obj("op","poll","id",id,"poll",3,"scene","home","visible",true));
+                s.tick();assertNotNull(find(s.content,"已连接到 Switch 2"));
+                web.hub.request("127.0.0.1",obj("op","leave","id",id));s.tick();
+                clean(s);tap(s,"遇到问题");assertNotNull(find(s.content,LOCKED));
+                assertFalse(text(s.root).contains("eShop"));tap(s,LOCKED);
+                assertTrue(text(s.root).contains("Nintendo eShop"));
+                s.tab("service");assertNull(web.hub.linkChanged);
+            }finally{LabService.server=null;}
+        }
+    }
+    @Test public void optionalSamplesUseNormalReaderAndRemoveIndependently()throws Exception{
+        File root=Files.createTempDirectory("guideBooks").toFile();
+        AndroidEngine engine=new AndroidEngine(RuntimeEnvironment.getApplication().getContentResolver());
+        Library lib=new Library(root,engine);
+        String first=GuideSamples.add(lib,true),second=GuideSamples.add(lib,false);
+        assertEquals(second,GuideSamples.add(lib,false));assertEquals(2,lib.index.books.size());
+        Catalog.Volume novel=lib.anyVolume(first),comic=lib.anyVolume(second);
+        try(Novel n=Novel.build(root,engine.text(novel),false,"自动")){
+            assertEquals(3,n.chapters.size());assertTrue(n.chapters.get(0).name.contains("慢一班的船"));
+        }
+        assertEquals(4,comic.pages.size());
+        assertTrue(engine.jpeg(comic,new Reading.Render(1,720,obj(),0,1)).length>0);
+        assertTrue(engine.jpeg(comic,new Reading.Render(4,480,obj(),.5,.95)).length>0);
+        assertFalse(GuideSamples.picture("paperferry:boat-v1/../secret"));
+        String tree=lib.index.sources.get(0).tree;
+        assertTrue(GuideSamples.source(tree));lib.remove(tree);
+        assertEquals(1,lib.index.sources.size());assertNotNull(lib.anyVolume(second));
+    }
+}

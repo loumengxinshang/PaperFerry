@@ -21,6 +21,8 @@ final class Services extends Ui {
     final SharedPreferences options;
     TextView summary,details,stages,live,remoteState,caption,receipt,toggle,remoteSelect,health,protection,traffic;
     Switch compactPower;
+    final ConnectionGuide wizard;
+    TextView introduction,reconnect;
     ConnectionStrip connection;
     ReaderHub.Command command;
     String target="",addressNote="";
@@ -29,9 +31,11 @@ final class Services extends Ui {
     boolean dragging,restarting;
     final List<View> buttons=new ArrayList<>();
     Services(Studio studio){
-        super(studio.main);host=studio;main=studio.main;options=main.prefs;
+        super(studio.main);host=studio;main=studio.main;options=main.prefs;wizard=new ConnectionGuide(this);
     }
     void clear(){
+        introduction=reconnect=null;
+        if(!host.page.equals("guide"))wizard.leave();
         if(connection!=null){connection.unbind();connection=null;}
         theme();summary=details=stages=live=remoteState=caption=receipt=toggle=remoteSelect=health=null;
         protection=traffic=null;compactPower=null;
@@ -142,10 +146,16 @@ final class Services extends Ui {
             new int[][]{{android.R.attr.state_checked},{}},new int[]{mix(accent,this.card,.58f),mix(muted,this.card,.6f)}));
         compactPower.setOnClickListener(v->power());
         row.addView(compactPower,new LinearLayout.LayoutParams(dp(48),dp(48)));
+        if(!wizard.known())introduction=link(card,"第一次连接 Switch 2？查看引导",()->host.go("guide"));
+        else{
+            reconnect=link(card,"检查连接",()->host.go("guide"));
+            reconnect.setVisibility(View.GONE);
+        }
         click(card,()->host.tab("service"));tick();
     }
     void panel(){
         host.top("服务");
+        setting(tile(host.content),"连接向导","连接 Switch 2",()->host.go("guide"));
         LinearLayout top=tile(host.content);
         summary=label(top,"",21,fg,true);live=note(top,"");
         protection=note(top,"");click(protection,this::powerHelp);traffic=note(top,"");
@@ -154,7 +164,6 @@ final class Services extends Ui {
         details=note(top,"");
         stages=note(top,"");
         LinearLayout connection=tile(host.content);
-        setting(connection,"连接指南与常见问题","热点与认证",()->host.go("guide"));
         setting(connection,"个人热点","系统设置",this::hotspot);
         setting(connection,"热点网关",options.getString("proxyIp","手动选择"),()->chooseIp(null));
         setting(connection,"运行自检","检查本机监听",this::check);
@@ -209,34 +218,15 @@ final class Services extends Ui {
         for(Intent i:attempts)try{a.startActivity(i);return;}catch(Exception ignored){}
         toast("请在系统设置里打开个人热点");
     }
-    void guide(){
-        host.top("连接指南与常见问题");
-        String[] titles={"打开个人热点","启动阅读服务","连接主机","进入书架"};
-        String[] steps={"在手机开启个人热点，设置密码。让 NS2 连接，记下连接详情中的网关 IPv4。",
-            "在服务页核对热点网关，启动网页服务和受限认证代理。网页默认 8080，代理默认 8888。",
-            "记录 NS2 原有网络设置。IP 和 DNS 保持自动，在该热点设置中启用代理。服务器填手机网关，端口填代理端口，关闭代理认证。保存并重连。",
-            "若出现登录提示，打开系统认证窗口进入正式书架。没有提示时核对网关、端口以及服务状态。"};
-        for(int i=0;i<4;i++){
-            LinearLayout row=group(tile(host.content),true,0);
-            icon(row,new String[]{"settings","power","service","books"}[i],34,accent);
-            space(row,15,0);LinearLayout desc=group(row,false,0);flex(desc);
-            label(desc,(i+1)+"   "+titles[i],17,fg,true);note(desc,steps[i]);
-        }
-        note(host.content,"读完后请停止服务，关闭临时代理并恢复原网络设置。");
-        heading(host.content,"常见问题");
-        LinearLayout entry=tile(host.content);
-        label(entry,"刚打开就提示「无法使用该功能」",16,fg,true);
-        note(entry,"1　记下纸渡代理设置。用 NS2 连接能正常上网的 Wi-Fi，确保该网络未使用纸渡代理。");
-        note(entry,"2　打开 Nintendo eShop，等商店页面加载后退出。");
-        note(entry,"3　确认手机阅读服务已启动。让 NS2 连回手机热点，按「服务」页恢复代理地址和端口，保存并重新连接。");
-        note(entry,"有用户通过以上步骤恢复了连接。日常阅读无需打开 eShop。");
-        LinearLayout help=tile(host.content);
-        label(help,"没有登录提示",16,fg,true);
-        note(help,"在「服务」页点「运行自检」。核对代理是否启动、网关是否变化。主机要填代理端口，默认 8888。");
-        label(help,"阅读约 20 分钟后窗口关闭",16,fg,true);
-        note(help,"保持热点和手机服务开启，重新连接热点并打开登录窗口。未自动续读时，在书架点「继续阅读」。");
-        setting(help,"手机锁屏后断连","后台与锁屏",this::powerHelp);
-        action(host.content,"返回服务",true,()->host.tab("service"));
+    static boolean ping(LabServer web){
+        if(web==null||!web.listening())return false;
+        try(Socket socket=new Socket()){
+            socket.connect(new InetSocketAddress("127.0.0.1",web.port),1800);socket.setSoTimeout(1800);
+            socket.getOutputStream().write(("GET /api/ping HTTP/1.1\r\nHost: 127.0.0.1:"+web.port+"\r\n\r\n").getBytes(java.nio.charset.StandardCharsets.US_ASCII));
+            String line=new BufferedReader(new InputStreamReader(socket.getInputStream())).readLine();
+            if(line==null||!line.contains(" 200 "))throw new IOException();
+            return true;
+        }catch(Exception e){return false;}
     }
     void check(){
         LabServer web=LabService.server;TextView out=health;
@@ -244,19 +234,13 @@ final class Services extends Ui {
         out.setText("正在检查本机网页和代理…");
         store.io.execute(()->{
             String text;
-            try{
-                try(Socket socket=new Socket()){
-                    socket.connect(new InetSocketAddress("127.0.0.1",web.port),1800);socket.setSoTimeout(1800);
-                    socket.getOutputStream().write(("GET /api/ping HTTP/1.1\r\nHost: 127.0.0.1:"+web.port+"\r\n\r\n").getBytes(java.nio.charset.StandardCharsets.US_ASCII));
-                    String line=new BufferedReader(new InputStreamReader(socket.getInputStream())).readLine();
-                    if(line==null||!line.contains(" 200 "))throw new IOException();
-                }
+            if(ping(web)){
                 Portal proxy=web.portal;
                 text="本机网页有响应 · ";
                 if(proxy==null)text+="代理未启动";
                 else if(!proxy.listening()||!addresses().containsKey(proxy.address)&&!proxy.address.equals("127.0.0.1"))text+="代理地址待核对";
                 else text+="认证代理正在监听。请在主机确认外部访问。";
-            }catch(Exception e){text="网页自检失败，请重新启动并核对端口。";}
+            }else text="网页自检失败，请重新启动并核对端口。";
             String line=text;ui.post(()->out.setText(line));
         });
     }
@@ -267,6 +251,8 @@ final class Services extends Ui {
     }
     void tick(){
         if(!live())return;
+        if(host.page.equals("guide")){wizard.tick();return;}
+        if(introduction!=null&&wizard.known())introduction.setVisibility(View.GONE);
         LabServer web=LabService.server;
         ReaderHub hub=web==null?null:web.hub;
         List<ReaderHub.Client> clients=hub==null||toggle==null&&remoteState==null?Collections.emptyList():hub.targets();
@@ -284,6 +270,10 @@ final class Services extends Ui {
                 connection.bind(link==null?null:hub,link,proxy!=null&&proxy.listening());
                 if(link!=null&&"连接中断".equals(state))state="等待重连";
                 if(connection.completing()&&"已连接".equals(state))state="等待连接";
+            }
+            if(reconnect!=null){
+                boolean failed=state.startsWith("启动失败")||"热点待核对".equals(state)||link!=null&&link.failed>=0;
+                reconnect.setVisibility(failed?View.VISIBLE:View.GONE);
             }
             if(!state.contentEquals(summary.getText()))summary.setText(state);
             live.setText(a.getString(R.string.uptime,ServiceStatus.duration(uptime)));

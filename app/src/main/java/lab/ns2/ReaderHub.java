@@ -34,6 +34,25 @@ final class ReaderHub implements Closeable {
     }
     volatile Link link=new Link(0,0,-1,0,0);
     volatile Runnable linkChanged;
+    interface OnOpened { void opened(String address,int port); }
+    volatile OnOpened onOpened;
+    // Keep the actual endpoint of this one-time portal entry, even across a rebind.
+    static final class Arrival {
+        final String ip,address;
+        final int port;
+        String agent="";
+        Arrival(String ip,String address,int port){this.ip=ip;this.address=address;this.port=port;}
+    }
+    synchronized boolean portalOnline(){
+        long t=now();
+        for(Client c:clients.values())if(c.opened&&c.ready(t))return true;
+        return false;
+    }
+    synchronized boolean hasRecentPortal(){
+        long t=now();
+        for(Client c:clients.values())if(c.opened&&!c.reader.closed&&t-c.touched<LIVE)return true;
+        return false;
+    }
     private String connecting="";
     private final LinkedHashMap<String,Boolean> probes=new LinkedHashMap<>();
     private void publish(int done,int mask,int failed,boolean reset){
@@ -76,15 +95,22 @@ final class ReaderHub implements Closeable {
     }
     // Short-lived, phone-only portal receipts. Session expiry does not expire an
     // acknowledged position. An address alone never authenticates a landing.
-    private final Map<String,String> arrivals=new LinkedHashMap<>(),landings=new LinkedHashMap<>();
+    private final Map<String,Arrival> arrivals=new LinkedHashMap<>(),landings=new LinkedHashMap<>();
     private final Map<String,JSONObject> receipts=new LinkedHashMap<>();
     private static <V> void bounded(Map<String,V> m,String key,V value){
         m.put(key,value);if(m.size()>48)m.remove(m.keySet().iterator().next());
     }
-    synchronized void arrival(String id,String ip){bounded(arrivals,id,ip);}
+    void arrival(String id,String ip){arrival(id,ip,"",0);}
+    synchronized void arrival(String id,String ip,String address,int port){
+        bounded(arrivals,id,new Arrival(ip,address,port));
+    }
     synchronized void landing(String entry,String run,String ip,String agent){
-        if(entry==null||agent.isEmpty()||!ip.equals(arrivals.remove(entry)))return;
-        bounded(landings,ip+"|"+run.substring(run.lastIndexOf('-')+1),Catalog.key(agent));
+        if(entry==null||agent.isEmpty())return;
+        Arrival origin=arrivals.remove(entry);
+        if(origin==null||!ip.equals(origin.ip))return;
+        String key=ip+"|"+run.substring(run.lastIndexOf('-')+1);
+        origin.agent=Catalog.key(agent);
+        bounded(landings,key,origin);
     }
     private synchronized void confirmed(Client c,JSONObject result){
         if(c.identity.isEmpty()||!result.optBoolean("saved")||clients.get(c.reader.id)!=c||
@@ -132,6 +158,8 @@ final class ReaderHub implements Closeable {
         final Fiction.Session novel;
         final String ip;
         String identity="";
+        Arrival origin;
+        boolean opened;
         volatile long touched;
         volatile long lastPoll;
         long lastAnchor;
@@ -224,7 +252,7 @@ final class ReaderHub implements Closeable {
         bands.drop(c.reader.id);c.novel.close();c.reader.close();clients.remove(c.reader.id);updateLiveness(now());
     }
     public synchronized void close(){
-        closed=true;linkChanged=null;bands.close();
+        closed=true;linkChanged=null;onOpened=null;bands.close();
         for(Client c:new ArrayList<>(clients.values()))retire(c);
     }
     synchronized List<Client> targets(){
@@ -317,9 +345,10 @@ final class ReaderHub implements Closeable {
         }
         JSONObject out=obj("id",c.reader.id,"logging",library.log.mode(),"ahead",library.aheadMode>0);
         library.log.event("ns","ns2","join","client",library.log.alias(c.reader.id));
-        String agent=landings.remove(ip+"|"+run),shape=input.optString("shape");
-        if(agent!=null&&shape.length()<=128&&shape.matches("[^|]+[|][1-9][0-9]{1,4}[|][1-9][0-9]{1,4}[|][0-9.]+[|][^|]+")){
-            c.identity=Catalog.key(ip+"|"+agent+"|"+shape);
+        c.origin=landings.remove(ip+"|"+run);
+        String shape=input.optString("shape");
+        if(c.origin!=null&&shape.length()<=128&&shape.matches("[^|]+[|][1-9][0-9]{1,4}[|][1-9][0-9]{1,4}[|][0-9.]+[|][^|]+")){
+            c.identity=Catalog.key(ip+"|"+c.origin.agent+"|"+shape);
             JSONObject old=receipts.remove(c.identity);
             boolean other=false;
             for(Client existing:clients.values())if(existing!=c&&existing.ready(now()))other=true;
@@ -350,6 +379,14 @@ final class ReaderHub implements Closeable {
         c.lastPoll=seq;c.visible=data.optBoolean("visible",true);
         c.touched=now();c.status(data);updateLiveness(c.touched);
         String scene=c.scene;
+        // A successful ping, redirect, direct browser visit or background tab is insufficient.
+        // The novel surface reports busy to disable comic remote controls.
+        if(!c.opened&&c.origin!=null&&data.optBoolean("visible",false)&&(!c.busy||scene.equals("novel"))&&
+                scene.equals(data.optString("scene"))&&c.ready(c.touched)){
+            c.opened=true;
+            OnOpened callback=onOpened;
+            if(callback!=null)callback.opened(c.origin.address,c.origin.port);
+        }
         library.heartbeat(c.reader.id,"ns",c.reader.frame.optString("book"),
                 c.visible&&scene.equals("read")&&!c.dialog&&!data.optBoolean("resync"),
                 Math.max(0,data.optLong("inactive")),System.currentTimeMillis());

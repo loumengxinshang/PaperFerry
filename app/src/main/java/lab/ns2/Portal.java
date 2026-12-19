@@ -127,7 +127,7 @@ final class Portal implements Closeable {
     void respond(LabServer.Exchange x)throws IOException{
         Config c=x.checkConfig;
         String dest="http://"+x.s.getLocalAddress().getHostAddress()+":"+web.port+c.path+"?entry="+x.id;
-        if(web.hub!=null&&c.path.equals("/shelf"))web.hub.arrival(x.id,x.ip);
+        if(web.hub!=null&&c.path.equals("/shelf"))web.hub.arrival(x.id,x.ip,address,port);
         x.destination=dest;
         if(c.mode==Mode.REDIRECT){
             x.extra="Location: "+dest+"\r\n";
