@@ -26,10 +26,10 @@
 #pn button:disabled:not(.pn-line){opacity:.4}
 #pn svg{display:block;width:23px;height:23px;flex:none;stroke:currentColor;stroke-linecap:round;stroke-linejoin:round;fill:none}
 #pn .pn-paper,#pn .pn-dim,#pn .pn-bars,#pn .pn-panel {position:absolute;inset:0;top:0;left:0;bottom:0;right:0}
-#pn .pn-paper{overflow:hidden}
+#pn .pn-paper{overflow:hidden;z-index:0}
 #pn .pn-dim{pointer-events:none;background:#000;opacity:0}
 #pn .pn-running,#pn .pn-folio{position:absolute;color:var(--muted);font-size:12px;line-height:18px;white-space:nowrap;font-variant-numeric:tabular-nums;pointer-events:none}
-#pn .pn-running{top:8px;max-width:84%;text-overflow:ellipsis;overflow:hidden}
+#pn .pn-running{top:6px;font-size:16px;font-weight:500;line-height:22px;max-width:84%;text-overflow:ellipsis;overflow:hidden}
 #pn .pn-folio{bottom:8px;display:flex;align-items:center}
 #pn .pn-folio span:nth-child(2){margin-left:auto}
 #pn .pn-folio span:nth-child(3){margin-left:10px;display:flex;align-items:center}
@@ -38,6 +38,10 @@
 #pn .pn-window::-webkit-scrollbar{display:none}
 #pn .pn-window{background:var(--paper)}
 #pn .pn-window.pn-outgoing{pointer-events:none}
+#pn .pn-window.pn-parked{visibility:hidden;pointer-events:none}
+#pn .pn-window:not(.pn-outgoing):not(.pn-parked){z-index:1}
+#pn .pn-window.pn-lift{z-index:2;box-shadow:6px 0 12px -6px rgba(0,0,0,.23)}
+#pn .pn-window:not(.pn-continuous) .pn-page .pn-heading:first-child{padding-top:0}
 #pn .pn-window:not(.pn-continuous)>.pn-page{position:absolute;top:0;left:0}
 #pn .pn-staged{visibility:hidden;pointer-events:none}
 #pn .pn-toc .pn-list{-webkit-overflow-scrolling:touch}
@@ -175,7 +179,8 @@
 #pn.pn-console .pn-scrub{flex-basis:var(--hit);align-self:center}
 #pn.pn-console .pn-switch{transform:scale(1.26);margin:0 .65em}
 #pn.pn-console .pn-chapter{min-width:0;height:100%;padding:0 .6em}
-#pn.pn-console .pn-running,#pn.pn-console .pn-folio{font-size:14px}
+#pn.pn-console .pn-running{font-size:clamp(18px,2.8vmin,22px);line-height:26px}
+#pn.pn-console .pn-folio{font-size:14px;bottom:10px}
 @media(max-width:480px){
     #pn.pn-console .pn-tools{max-width:none}
     #pn.pn-console .pn-tools button{flex-direction:column;font-size:16px}
