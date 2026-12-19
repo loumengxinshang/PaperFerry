@@ -76,13 +76,15 @@ function lens(){
     if(!api)return "中央长按临时放大。";
     var keys=[];
     S.shoulders(S.prefs.shoulders).forEach(function(act,i){if(act==='in'||act==='out')keys.push(api.labels[i]);});
+    if(!S.prefs.zoomHold)return '轻按缩放，长按连续调节。上下连读单独记住每本书的比例。';
     return (keys.length?'轻按缩放，按住 '+keys.join(' 或 ')+' 临时放大，松开收起。':'中央长按临时放大。')+'两根摇杆都能平移画面。同书翻页保留倍率，从右上角开始。';
 }
 function scope(){return state.global||!R.current?'':R.current.book;}
 function values(){return S.effective(scope());}
 function hint(k,v){
     var h=info[k];
-    if(k==='shoulders')return mapping(v)+(values().hold===4?'。临时放大已关闭。':'。按住任意缩放键临时放大。');
+    if(k==='stripZoom')return '100% 铺满宽度。实际缩放按书保存在手机，单本可恢复跟随全局。';
+    if(k==='shoulders')return mapping(v)+(!S.prefs.zoomHold?'。漫画调整倍率，小说调整字号。':values().hold===4?'。临时放大已关闭。':'。按住任意缩放键临时放大。');
     if(k==='crop'&&values().layout===4)return '连读时只用当前可见内容估算左右白边。四边精调请选择手动。';
     if(k==='hold')return v===4?'仅保留普通缩放。':lens();
     if(k==='fullscreen')return info[k]+' '+(ReaderScreen.active()?'网页全屏中':(v?'需点按进入全屏':'网页未全屏'));
@@ -145,13 +147,15 @@ function apply(k,v,global){
     }
     S.applySetting(book,k,v,function(){
         display();S.interrupt('menu');
-        if(S.control&&k==='shoulders')S.control.block();
+        if(S.control&&/^(shoulders|zoomOrder|zoomHold)$/.test(k))S.control.block();
         if(old&&R.current){
             var p=S.effective(R.current.book);
             if(visualChange(old,p)){
                 S.redraw(false,null,finish);return;
             }
-            R.current.prefs=p;S.paintPaper();S.number();S.configInput();
+            R.current.prefs=p;
+            if(k==='stripZoom'&&R.strip&&R.strip.continuous)S.zoom(p.stripZoom/100);
+            S.paintPaper();S.number();S.configInput();
         }
         finish(true);
     },function(msg){
@@ -389,8 +393,8 @@ function options(){
             if(b&&!R.strip)row('预览与调整白边','›','可试调四边，取消后恢复原图。',function(){crop(false);},'trim');
         },'原书拼版、双页顺序和白边裁剪。');
     }else if(k===1){
-        option('direction');option('shoulders');option('touch');option('repeat');
-        sub('缩放与临时放大','zoom',function(){option('hold');option('minimap');},lens());
+        option('direction');option('shoulders');if(p.shoulders)option('zoomOrder');option('touch');option('repeat');
+        sub('缩放与临时放大','zoom',function(){option('stripZoom');option('zoomHold');option('hold');option('minimap');},lens());
         sub('速度与按键','controls',function(){
             option('inertia');
             sub('移动速度','speed',function(){option('panSpeed');option('scrollSpeed');},'两根摇杆共用，适用于整个 NS2。');

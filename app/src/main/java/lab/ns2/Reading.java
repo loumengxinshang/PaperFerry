@@ -55,6 +55,10 @@ final class Reading {
         choice("resume","重新进入时继续阅读","开启 关闭");
         choice("windowNotice","窗口时间提醒","关闭 提前1分钟 提前2分钟 提前3分钟");
         choice("shoulders","翻页肩键","沿用原键位 ZL/ZR L/R");
+        put(DEFAULTS,"shoulders",1);
+        choice("zoomOrder","缩放肩键顺序","左放大·右缩小 左缩小·右放大");
+        choice("zoomHold","漫画长按缩放键","连续缩放 临时放大");
+        range("stripZoom","上下连读默认缩放",100,50,400,10);
         choice("rotation","旋转","正常 顺时针90° 逆时针90°");
         choice("minimap","位置小地图","开启 关闭");
         choice("inset","底部额外避让","自动 24像素 40像素 56像素 72像素 96像素");
@@ -92,8 +96,8 @@ final class Reading {
         choice("diagnostic","阅读性能诊断","关闭 开启");
     }
     static final List<String> PHONE_ONLY=Arrays.asList("haptic","volume","awake","brightness","immersive");
-    static final List<String> NS_ONLY=Arrays.asList("windowNotice","inset","seam","pointer","fullscreen","resume","shoulders","panSpeed","scrollSpeed","inertia");
-    static final List<String> GLOBAL_ONLY=Arrays.asList("windowNotice","theme","haptic","motion","color","diagnostic","inset","pointer","fullscreen","resume","shoulders","panSpeed","scrollSpeed","inertia");
+    static final List<String> NS_ONLY=Arrays.asList("zoomOrder","zoomHold","stripZoom","windowNotice","inset","seam","pointer","fullscreen","resume","shoulders","panSpeed","scrollSpeed","inertia");
+    static final List<String> GLOBAL_ONLY=Arrays.asList("zoomOrder","zoomHold","windowNotice","theme","haptic","motion","color","diagnostic","inset","pointer","fullscreen","resume","shoulders","panSpeed","scrollSpeed","inertia");
     static JSONObject schema(boolean phone){
         JSONArray rows=new JSONArray();
         for(String k:TITLES.keySet()){

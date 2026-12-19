@@ -10,17 +10,18 @@ var deflected=false,centerStick=false,driver=-1,navAxis='';
 function shoulders(preset){
     var original=['L','R','ZL','ZR'].map(function(n){return cfg?cfg.keys[n].action:'none';});
     if(!preset)return original;
-    var turn=['prev','next'],zoom=['out','in'];
+    var turn=['prev','next'],zoom=S.prefs.zoomOrder?['out','in']:['in','out'];
     [0,2].forEach(function(i){
         var pair=original.slice(i,i+2),key=pair.join(' ');
         if(/^(prev next|next prev|left right|right left)$/.test(key))turn=pair;
-        if(/^(out in|in out)$/.test(key))zoom=pair;
     });
     return preset===1?zoom.concat(turn):turn.concat(zoom);
 }
 function mapped(name,action){
     var i=['L','R','ZL','ZR'].indexOf(name);
-    if(i<0||!S.reading||S.panel||S.modal)return action;
+    if(i<0)return action;
+    if(S.novel&&cfg&&cfg.novelMenu)return ['prev','next','out','in'][i];
+    if(!S.novel&&(!S.reading||S.panel||S.modal))return action;
     return S.prefs.shoulders?shoulders(S.prefs.shoulders)[i]:action;
 }
 S.shoulders=shoulders;
@@ -47,6 +48,7 @@ function configInput(){
     cfg.delay=legacy&&custom.delay===undefined?legacy.delay:p.delay;
     cfg.interval=legacy&&custom.interval===undefined?legacy.interval:p.interval;
     cfg.accelerate=p.repeat===0;cfg.vertical=!!R.strip;
+    cfg.zoomRepeat=!p.zoomHold||p.hold===4;
     if(R.strip&&!R.strip.continuous)cfg.repeat=true;
 }
 function keyLabels(c){
@@ -180,7 +182,7 @@ function dispatch(e){
     if((R.issue||R.strip&&R.strip.problem)&&(action==='ok'||action==='retry'))return S.retry();
     if(stick&&e.physical.charAt(0)==='a'&&/left|right|up|down/.test(action))return true;
     if(held&&R.batch)return true;
-    if(!held&&(action==='out'||action==='in')&&/^(L|R|ZL|ZR)$/.test(name)&&S.getPrefs().hold!==4){
+    if(!held&&(action==='out'||action==='in')&&/^(L|R|ZL|ZR)$/.test(name)&&S.getPrefs().zoomHold===1&&S.getPrefs().hold!==4){
         shoulder(e);return true;
     }
     if(R.temporary&&/^(left|right|up|down)$/.test(action)){
@@ -202,7 +204,9 @@ function dispatch(e){
         return true;
     }
     if(held)return true;
-    if(action==='out'||action==='in')S.zoomStep(action==='in'?1:-1);
+    if(action==='out'||action==='in'){
+        if(!held||!R.strip||!R.strip.loading)S.zoomStep(action==='in'?1:-1);
+    }
     else if(action==='ok'||action==='menu')S.toolbar();
     else if(action==='back')S.exit(false);
     else if(action==='retry')S.retry();
@@ -578,7 +582,12 @@ function poll(){
             var ackReq=ackPending;
             call('ack',ackReq,function(){if(ackPending===ackReq)ackPending=null;},function(){});
         }
-        if(S.novel){pollTimer=setTimeout(poll,doc.hidden?6500:1250);return;}
+        if(S.novel){
+            if(!S.rebinding&&data.preferenceVersion!==S.view.preferenceVersion&&!S.working){
+                S.sync(function(){if(S.novel)S.configInput();},function(){});
+            }
+            pollTimer=setTimeout(poll,doc.hidden?6500:1250);return;
+        }
         if(data.conflict&&(!S.modal||R.conflict)&&!R.saving){R.waiting=null;S.conflict(data.conflict);}
         else if(!data.conflict){
             S.retryPosition();
@@ -593,12 +602,12 @@ function poll(){
             else deliver();
         }
         if(!data.command&&!command&&!S.working&&S.reading&&!S.busy&&!S.blocked&&!S.panel&&!S.modal&&
-                data.preferenceVersion!==S.view.preferenceVersion){
+                !S.zoomSaving()&&data.preferenceVersion!==S.view.preferenceVersion){
             var current=R.current,old=current.prefs;
             S.sync(function(){
-                if(!S.reading||R.current!==current||S.busy||S.modal||S.panel||!S.item())return;
+                if(!S.reading||S.zoomSaving()||R.current!==current||S.busy||S.modal||S.panel||!S.item())return;
                 var actual=S.effective(current.book);
-                var appearance=['layout','rotation','inset','seam','order','gap','offset','fit','crop','left','top','right','bottom','mode','spread','quality','pixels','jpeg'];
+                var appearance=['stripZoom','layout','rotation','inset','seam','order','gap','offset','fit','crop','left','top','right','bottom','mode','spread','quality','pixels','jpeg'];
                 if(appearance.some(function(key){return old[key]!==actual[key];}))S.redraw(false);
                 else{current.prefs=actual;S.paintPaper();S.configInput();S.number();}
             },function(){});

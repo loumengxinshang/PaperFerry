@@ -145,6 +145,30 @@ public class NovelTest {
             assertThrows(IllegalArgumentException.class,()->Fiction.style(obj("size",9999)));
         }
     }
+    @Test public void continuousZoomAndNewShouldersAreNSOnly()throws Exception{
+        String id=v.edition.book.id;
+        long rev=db.revision(id);
+        assertEquals(1,db.prefs("ns","").getInt("shoulders"));
+        assertEquals(100,db.prefs("ns",id).getInt("stripZoom"));
+        db.settings("ns","",obj("stripZoom",90,"zoomOrder",1,"shoulders",2),false);
+        db.settings("ns",id,obj("stripZoom",55),false);
+        assertEquals(55,db.prefs("ns",id).getInt("stripZoom"));
+        assertThrows(IllegalArgumentException.class,()->db.settings("phone",id,obj("stripZoom",90),false));
+        assertThrows(IllegalArgumentException.class,()->db.settings("ns",id,obj("shoulders",2),false));
+        assertThrows(IllegalArgumentException.class,()->db.settings("ns",id,obj("stripZoom",49),false));
+        db.inherit("ns",id,"stripZoom");
+        assertEquals(90,db.prefs("ns",id).getInt("stripZoom"));
+        assertEquals(rev,db.revision(id));
+    }
+    @Test public void independentNovelDisplayOptions()throws Exception{
+        JSONObject settings=Fiction.style(obj("size",32,"nightFollow",0,"remaining",1,"vertical",0,
+                "inkVersion",1,"swipeLight",1,"animation",2,"lite",0));
+        db.novelStyle("ns",settings);
+        assertEquals(2,db.novelStyle("ns").getInt("animation"));
+        assertFalse(db.novelStyle("phone").has("remaining"));
+        assertThrows(IllegalArgumentException.class,()->Fiction.style(obj("animation",3)));
+        assertThrows(IllegalArgumentException.class,()->Fiction.style(obj("swipeLight",-1)));
+    }
     @Test public void novelBookmarksAreIndependentAndPortable()throws Exception{
         try(Fiction.Session phone=db.novels.new Session("phone");Fiction.Session ns=db.novels.new Session("ns")){
             JSONObject init=open(phone),peer=open(ns);
@@ -155,6 +179,11 @@ public class NovelTest {
             assertEquals(1,phone.request(req).getJSONArray("marks").length());
             JSONObject pins=ns.request(obj("job","marks","token",peer.get("token")));
             assertEquals(13254,pins.getJSONArray("marks").getJSONObject(0).getInt("offset"));
+            assertFalse(pins.getJSONArray("marks").getJSONObject(0).has("excerpt"));
+            JSONObject peek=ns.request(obj("job","marks","preview",true,"token",peer.get("token")));
+            String excerpt=peek.getJSONArray("marks").getJSONObject(0).getString("excerpt");
+            assertTrue(excerpt.length()>0&&excerpt.length()<=64);
+            assertFalse(db.backup(false).toString().contains("excerpt"));
             assertEquals(rev,db.revision(v.edition.book.id));
             JSONObject backup=db.backup(false);db.verifyFiles(backup);
             db.restore(old,false,true);

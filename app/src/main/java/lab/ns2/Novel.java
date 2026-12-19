@@ -131,6 +131,28 @@ final class Novel implements Closeable {
         }
         volumes=out;return out;
     }
+    // Only the bookmark drawer requests excerpts. No extra text in backups or logs.
+    void excerpts(JSONArray rows)throws IOException{
+        try(RandomAccessFile in=new RandomAccessFile(text,"r")){
+            int last=-1;
+            String body="";
+            for(int i=0;i<rows.length();i++){
+                JSONObject row=rows.optJSONObject(i);
+                int ix=row.optInt("part");
+                Part p=parts.get(ix);
+                if(ix!=last){
+                    in.seek(p.seek);
+                    byte[] bytes=new byte[p.bytes];in.readFully(bytes);
+                    body=new String(bytes,UTF_8);last=ix;
+                }
+                int pos=limit(row.optInt("offset")-p.start,0,body.length());
+                if(pos>0&&pos<body.length()&&Character.isLowSurrogate(body.charAt(pos)))pos--;
+                int end=Math.min(body.length(),pos+64);
+                if(end>pos&&Character.isHighSurrogate(body.charAt(end-1)))end--;
+                put(row,"excerpt",body.substring(pos,end).replace('\ufffc',' ').replaceAll("\\s+"," ").trim());
+            }
+        }
+    }
     JSONObject block(int i)throws IOException{
         require(i>=0&&i<parts.size(),"章节位置无效");
         Part p=parts.get(i);Chapter c=chapters.get(p.chapter);

@@ -339,7 +339,11 @@ function open(request){
             var strip=op.strip=new Ribbon(plan);
             if(R.strip&&R.current.book===plan.book&&
                     (strip.continuous&&R.strip.continuous||(request.refresh||request.why==='jump'||request.why==='return')&&R.current.vol===plan.vol&&strip.continuous===R.strip.continuous)){
-                strip.targetZoom=strip.zoom=R.strip.zoom;strip.reflow(strip.zoom);
+                if(!strip.continuous||!request.refresh||plan.prefs.stripZoom===R.current.prefs.stripZoom){
+                    strip.targetZoom=strip.zoom=R.strip.zoom;
+                    if(strip.continuous)plan.prefs.stripZoom=Math.round(strip.zoom*100);
+                }
+                strip.reflow(strip.zoom);
                 strip.targetX=-strip.panLimit(strip.zoom);
                 strip.target=Math.min(strip.max(),strip.points[plan.page-1]+strip.heights[plan.page-1]*plan.y);
                 if(request.refresh&&R.current.vol===plan.vol&&R.strip.continuous===strip.continuous){
@@ -350,7 +354,8 @@ function open(request){
             }
             if(op.anchor){
                 var savedView=op.anchor,idx=savedView.top-1;
-                strip.targetZoom=strip.zoom=clamp(savedView.zoom,strip.continuous?.5:1,4);
+                if(!strip.continuous||Math.round(savedView.zoom*100)===plan.prefs.stripZoom)
+                    strip.targetZoom=strip.zoom=clamp(savedView.zoom,strip.continuous?.5:1,4);
                 strip.reflow(strip.zoom);
                 strip.targetX=strip.panLimit(strip.zoom)*savedView.x;
                 strip.top=strip.target=clamp(strip.points[idx]+strip.heights[idx]*clamp(savedView.y,0,1),0,strip.max());
@@ -624,6 +629,8 @@ function conflict(out){
     S.popup(out.conflict?'两端都更改了进度':'发现新的阅读进度',location,choices,ignore);
 }
 function detach(){
+    // Callbacks from the previous session are ignored by Shelf.call.
+    clearTimeout(zoomTimer);zoomBusy=false;zoomPending=zoomExit=null;
     if(view&&R.current!==view.original)R.recoverView=view;
     abandonView();
     if(R.strip){if(R.strip.dirty)R.unsent=true;R.strip.pause();}
@@ -666,7 +673,62 @@ function attached(result){
 }
 
 function flush(work){if(R.saving||R.queue)R.afterSave=work;else work();}
+// Only remember a continuous zoom after the corresponding bands are visible.
+// Coalesce pinch samples, then drain the final choice before leaving the book.
+var zoomPending=null,zoomBusy=false,zoomTimer=0,zoomExit=null;
+S.zoomSaving=function(){return !!(zoomPending||zoomBusy);};
+function persistZoom(){
+    clearTimeout(zoomTimer);
+    if(zoomBusy||S.rebinding)return;
+    if(!zoomPending){
+        if(zoomExit){var done=zoomExit;zoomExit=null;done();}
+        return;
+    }
+    var job=zoomPending,version=S.view.preferenceVersion,attempt=0,epoch=S.epoch;
+    zoomPending=null;zoomBusy=true;
+    function send(){
+        if(!S.alive||S.epoch!==epoch)return;
+        if(version!==S.view.preferenceVersion){failed('',409);return;}
+        S.applySetting(job.book,'stripZoom',job.percent,function(){
+            zoomBusy=false;persistZoom();
+        },failed);
+    }
+    function failed(reason,status,expired){
+        if(expired)return; // The session change calls detach().
+        var temporary=!status||status===429||status>=500;
+        if(temporary&&attempt<2){
+            // Keep the original preference revision, even if the reply was lost.
+            setTimeout(send,attempt++===0?250:900);return;
+        }
+        zoomBusy=false;
+        if(temporary&&zoomPending){persistZoom();return;}
+        zoomPending=null;
+        if(temporary&&zoomExit){
+            var leave=zoomExit;zoomExit=null;
+            S.popup('连读缩放未保存','手机尚未确认 '+job.percent+'% 的缩放。',[
+                ['重试保存',function(){zoomBusy=true;zoomExit=leave;attempt=0;send();}],
+                ['仍然退出',leave]
+            ]);
+            return;
+        }
+        if(S.online)S.sync(function(){},function(){});
+        persistZoom();
+        S.toast(temporary?'连读缩放未保存，请检查连接':'连读缩放未保存，请核对手机设置');
+    }
+    send();
+}
+function rememberZoom(line){
+    if(!line.continuous||line!==R.strip||R.temporary||view)return;
+    var book=line.plan.book,n=Math.round(line.zoom*100);
+    if(!zoomPending&&!zoomBusy&&n===line.plan.prefs.stripZoom)return;
+    line.plan.prefs.stripZoom=n;
+    zoomPending={book:book,percent:n};
+    clearTimeout(zoomTimer);zoomTimer=setTimeout(persistZoom,175);
+}
 function exit(toHome,command){
+    if(zoomPending||zoomBusy){
+        zoomExit=function(){exit(toHome,command);};persistZoom();return;
+    }
     S.stopGlide();S.touchReport.enable(false);abandonView();
     cancel('exit');stopFlight(false);closePanel();stepCount=0;failed=null;R.issue=null;leaveFailed.hidden=true;$('toast').hidden=true;
     if(!R.current){S.reading=false;if(S.preferences)S.preferences.leaveReading();$('shell').hidden=false;S.covers();return;}
@@ -805,6 +867,7 @@ function resize(){
 function Ribbon(plan){
     this.plan=plan;this.area=S.measure(plan.prefs);this.zoom=1;this.panX=0;this.points=[0];this.tiles=[];
     this.continuous=!!plan.continuous;
+    if(this.continuous)this.zoom=clamp((plan.prefs.stripZoom||100)/100,.5,4);
     this.gapPx=0;this.originShift=0;
     this.reserve=[];this.direction=1;this.coolUntil=0;
     this.rate=0;this.demandAt=0;this.latency=100;
@@ -814,10 +877,10 @@ function Ribbon(plan){
     // Keep geometry only. Outer margins are estimated from the first visible
     // bands of each page. Never fetch its unseen top or bottom for auto crop.
     this.auto=this.continuous&&plan.prefs.crop===1?{}:null;
-    this.heights=[];this.reflow(1);
+    this.heights=[];this.reflow(this.zoom);
     var p=plan.page-1;
     this.top=clamp(this.points[p]+this.heights[p]*plan.y,0,this.max());
-    this.target=this.top;this.targetZoom=1;this.targetX=0;
+    this.target=this.top;this.targetZoom=this.zoom;this.targetX=0;
     this.openedAt=now();this.previousTop=this.top;this.version=0;this.live=true;this.dirty=false;
 }
 Ribbon.prototype.reflow=function(z){
@@ -1404,6 +1467,7 @@ Ribbon.prototype.move=function(y,cmd,direct){
         var moved=!line.relayout&&oldZoom===line.zoom&&Math.abs(previous-line.top)>.000001;
         line.relayout=false;
         line.shown(moved,moved||oldZoom!==line.zoom||oldX!==line.panX);
+        if(oldZoom!==line.zoom)rememberZoom(line);
         if(op.tail&&moved&&!line.loading&&!S.panel&&!S.modal)line.move(line.top+op.tail,null,'finger');
     },failed);
 };
@@ -1415,6 +1479,7 @@ Ribbon.prototype.saveNow=function(){
     commit(op,false);
 };
 Ribbon.prototype.pause=function(keep){
+    if(zoomPending)persistZoom();
     if(!keep)this.clearWarm();
     else{clearTimeout(this.wake);this.wake=null;this.cancelWarm();}
     clearTimeout(this.notifyTimer);this.notifyTimer=null;

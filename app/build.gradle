@@ -7,8 +7,8 @@ android {
         applicationId 'lab.ns2.browser'
         minSdk 26
         targetSdk 35
-        versionCode 24
-        versionName '2.0.4'
+        versionCode 25
+        versionName '2.0.5'
     }
     // Omit the randomized Gradle dependency metadata from reproducible APKs.
     dependenciesInfo {

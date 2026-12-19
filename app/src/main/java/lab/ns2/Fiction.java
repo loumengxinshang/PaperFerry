@@ -90,9 +90,10 @@ final class Fiction {
         String[] names={"size","line","spacing","margin","columns","theme","font","indent","paragraph",
                 "top","bottom","gap","heading","align","divider","motion","left","zone","pinch",
                 "immersive","awake","volume","header","footer","day","night","light","dark","follow",
-                "speed","inset","ahead","reverse","ink","nightInk","leading"};
-        int[] min={12,12,0,0,0,0,0,0,0, 0,0,2,100,0,0,0,0,20,0, 0,0,0,0,0,0,3,5,5,0, 0,0,0,0,0,0,120};
-        int[] max={48,26,6,15,3,5,2,2,24, 15,15,12,175,1,1,2,1,44,1, 1,1,1,1,1,5,4,100,100,1, 2,96,1,1,2,2,260};
+                "speed","inset","ahead","reverse","ink","nightInk","leading",
+                "remaining","vertical","swipeLight","nightFollow","animation","lite","inkVersion"};
+        int[] min={12,12,0,0,0,0,0,0,0, 0,0,2,100,0,0,0,0,20,0, 0,0,0,0,0,0,3,5,5,0, 0,0,0,0,0,0,120, 0,0,0,0,0,0,0};
+        int[] max={48,26,6,15,3,5,2,2,24, 15,15,12,175,1,1,2,1,44,1, 1,1,1,1,1,5,4,100,100,1, 2,96,1,1,2,2,260, 1,1,1,1,2,1,1};
         for(int i=0;i<names.length;i++)if(raw.has(names[i])){
             int value=raw.optInt(names[i],-1);
             require(value>=min[i]&&value<=max[i],"排版参数无效");put(sanitized,names[i],names[i].equals("font")?0:value);
@@ -129,7 +130,7 @@ final class Fiction {
             boolean changed=resume&&!v.stamp.equals(last.optString("stamp"));
             int page=limit((resume?last.optInt("page",1):1)-1,0,n.chapters.size()-1);
             int offset=resume&&!changed?limit(last.optInt("offset"),0,Math.max(0,n.chapters.get(page).size-1)):0;
-            return obj("token",token,"title",name,"author",n.author,"encoding",n.encoding,"changed",changed,
+            return obj("token",token,"stamp",v.stamp,"title",name,"author",n.author,"encoding",n.encoding,"changed",changed,
                     "encodings",new JSONArray(Arrays.asList(Novel.ENCODINGS)),"chapters",n.chapters.size(),
                     "parts",n.parts.size(),"length",n.length,"rev",revision,
                     "offset",offset,"part",n.locate(page,offset),"cover",!n.cover.isEmpty(),
@@ -166,7 +167,11 @@ final class Fiction {
             String id=volume.edition.book.id;
             switch(op){
                 case "position":return book.position(input.optInt("absolute",-1));
-                case "marks":return obj("marks",marks(id));
+                case "marks":{
+                    JSONArray list=marks(id);
+                    if(input.optBoolean("preview"))book.excerpts(list);
+                    return obj("marks",list);
+                }
                 case "bookmark":{
                     int ch=input.optInt("chapter",-1),pos=input.optInt("offset",-1);
                     require(ch>=0&&ch<book.chapters.size()&&pos>=0&&pos<book.chapters.get(ch).size,"书签位置无效");
