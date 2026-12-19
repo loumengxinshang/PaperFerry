@@ -13,7 +13,7 @@ import static lab.ns2.Records.obj;
 /** One exchange per socket. HTTP/1.x subset shared with the desktop harness. */
 final class LabServer implements Closeable {
     interface Assets { InputStream open(String path)throws IOException; long size(String path)throws IOException; }
-    static final String VERSION="2.0.0";
+    static final String VERSION="2.0.1";
     static final String POLICY="Cache-Control: no-store, no-cache, must-revalidate, max-age=0\r\n"+
         "Pragma: no-cache\r\nExpires: Thu, 01 Jan 1970 00:00:00 GMT\r\n";
     final String session=UUID.randomUUID().toString().substring(0,12);
@@ -369,6 +369,9 @@ final class LabServer implements Closeable {
                     }
                 }else{
                     page.append("<p>无脚本模式 · 仅单页阅读，不更新正式进度</p>");
+                    int novels=0;
+                    for(Catalog.Book b:hub.library.index.books.values())if(hub.library.enabled(b.id)&&b.novel)novels++;
+                    if(novels>0)page.append("<p><a href=\"/shelf?run="+id+"#novels\">小说 · "+novels+" 本 · 进入完整书架阅读</a></p>");
                     for(Catalog.Book b:hub.library.index.books.values())if(hub.library.enabled(b.id)&&!b.novel){
                         page.append("<h3>").append(html(hub.library.title(b))).append("</h3>");
                         for(Catalog.Edition ed:b.versions){

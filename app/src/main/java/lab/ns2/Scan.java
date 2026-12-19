@@ -9,6 +9,7 @@ final class Scan {
     interface Provider {
         List<Node> children(String dir)throws Exception;
         void bounds(Entry file)throws Exception;
+        default boolean hasContent(Entry file)throws IOException{return false;}
     }
     interface Listener {void progress(int files,int folders,int skipped);}
     static final class Node {
@@ -44,6 +45,12 @@ final class Scan {
         listener.progress(result.files.size(),visited.size(),skipped);
         return result;
     }
+    Source single(Node file)throws Exception{
+        if(file.directory||!novelName(file.name))throw new IllegalArgumentException("请选择 TXT 或 EPUB 小说文件");
+        accept(file,file.name,Collections.emptyList());
+        reconcile();result.scanned=System.currentTimeMillis();
+        return result;
+    }
     void walk(Node dir,String path,List<String> chain)throws Exception{
         if(!visited.add(dir.id))return;
         if(chain.size()>96)throw new IOException("目录过深，请选择更接近书籍的文件夹");
@@ -53,25 +60,31 @@ final class Scan {
             if(Thread.currentThread().isInterrupted())throw new InterruptedIOException();
             if(n.directory){walk(n,path+n.name+"/",chain);continue;}
             if(!result.accepts(n.name)){skipped++;continue;}
-            Entry e=new Entry(n.id,n.uri,path+n.name,n.size,n.time);
-            e.classify(result,chain);
-            Entry before=prior.docs.get(n.id);
-            boolean same=!full&&before!=null&&e.modified>0&&before.modified==e.modified
-                    &&before.size==e.size&&e.ext.equals(before.ext)&&before.problem.isEmpty();
-            if(same){e.width=before.width;e.height=before.height;}
-            else {
-                changed++;
-                if(n.size==0)e.problem="空文件，请检查来源";
-                else if(e.image())try{
-                    provider.bounds(e);
-                    if(e.width<=0||e.height<=0)e.problem="图像损坏或格式无法读取";
-                }catch(Exception bad){e.problem="无法读取尺寸，请检查图片和授权";}
-                if(!e.problem.isEmpty())invalid++;
-            }
-            result.files.add(e);
+            accept(n,path+n.name,chain);
             if(result.files.size()%32==0)listener.progress(result.files.size(),visited.size(),skipped);
         }
         chain.remove(chain.size()-1);
+    }
+    private void accept(Node n,String path,List<String> chain)throws Exception{
+        Entry e=new Entry(n.id,n.uri,path,n.size,n.time);
+        e.classify(result,chain);
+        Entry before=prior.docs.get(n.id);
+        boolean same=!full&&before!=null&&e.modified>0&&before.modified==e.modified
+                &&before.size==e.size&&e.ext.equals(before.ext)&&before.problem.isEmpty();
+        if(same){e.width=before.width;e.height=before.height;}
+        else {
+            changed++;
+            if(n.size==0){
+                try{if(!e.text()||!provider.hasContent(e))e.problem="空文件，请检查来源";}
+                catch(IOException|SecurityException ex){e.problem="无法读取小说，请检查来源和授权";}
+            }
+            else if(e.image())try{
+                provider.bounds(e);
+                if(e.width<=0||e.height<=0)e.problem="图像损坏或格式无法读取";
+            }catch(Exception bad){e.problem="无法读取尺寸，请检查图片和授权";}
+            if(!e.problem.isEmpty())invalid++;
+        }
+        result.files.add(e);
     }
 
     // Keep provider identities first. Size and timestamp are only a relocation
@@ -85,7 +98,8 @@ final class Scan {
             present.add(e.doc);liveBooks.add(e.book);liveVersions.add(e.version);liveVolumes.add(e.vol);
             Entry before=prior.docs.get(e.doc);
             if(before!=null){
-                if(previous!=null&&!previous.mode.equals(result.mode))continue;
+                if(previous!=null&&!previous.mode.equals(result.mode)
+                        &&!(previous.mode.equals("comic")&&result.mode.equals("mixed")))continue;
                 matches.put(e.doc,before);
                 if(!old.containsKey(e.doc)&&!e.regrouped){
                     e.original=before.original;e.section=before.section;e.versionName=before.versionName;

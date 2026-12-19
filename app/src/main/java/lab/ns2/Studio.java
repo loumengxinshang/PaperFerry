@@ -484,6 +484,11 @@ final class Studio extends Ui {
             TextView t=link(cats,name,()->{category=name;redraw();});flex(t);
             if(category.equals(name))t.setBackground(round(tint,12));else t.setTextColor(muted);
         }
+        if(category.equals("小说")&&!batch){
+            LinearLayout shortcuts=group(content,true,4);
+            flex(link(shortcuts,"导入小说文件夹",this::importNovels));
+            flex(link(shortcuts,"打开小说文件",this::openNovelFile));
+        }
         String[] orders={"书名","添加时间","阅读时间"},filters={"全部状态","阅读中","未读","已读完"};
         LinearLayout tools=group(content,true,8);
         link(tools,orders[sort],()->choose("排序",orders,n->{sort=n;options.edit().putInt("sort",n).apply();redraw();}));
@@ -550,6 +555,14 @@ final class Studio extends Ui {
             TextView label=line(info,(chosen?"✓  ":"")+title(b),list?16:14,chosen?accent:fg);
             if(chosen){label.setBackground(round(tint,9));padding(label,4,3);}
             if(list)progressText.put(id(b),note(info,last(b).length()>0?description(last(b)):b.optBoolean("novel")?"小说 · 未读":"未读"));
+            if(!batch&&b.optBoolean("novel")){
+                JSONObject ed=rows(array(b,"editions")).get(0);
+                JSONObject volume=rows(array(ed,"volumes")).get(0);
+                TextView readNow=link(info,ed.optString("name")+(last(b).has("vol")?" · 续读":" · 阅读"),
+                    ()->read(obj("vol",id(volume))));
+                readNow.setContentDescription(title(b)+" · 手机阅读");
+                readNow.setEnabled(volume.optBoolean("available"));
+            }
             click(cell,()->{
                 if(!batch){open(b);return;}
                 if(!selected.remove(id(b)))selected.add(id(b));displayBooks();
@@ -601,7 +614,7 @@ final class Studio extends Ui {
             JSONObject target=progress.length()>0?progress:obj("vol",id(current),"page",1);
             volumeProgress=note(panel,place(progress));volumeProgress.setTag(id(current));volumeProgress.setGravity(Gravity.CENTER);
             space(panel,0,8);
-            action(panel,progress.length()>0?"继续阅读":"开始阅读",true,()->read(target)).setEnabled(current.optBoolean("available"));
+            action(panel,progress.length()>0?"在手机上继续阅读":"在手机上开始阅读",true,()->read(target)).setEnabled(current.optBoolean("available"));
             space(panel,0,6);
             pair(panel,"从头开始",()->read(obj("vol",id(current),"begin",true)),"推送至 NS2",()->services.push(target));
             setting(panel,"本书阅读统计",TimePanel.duration(lib.time.summary(id,java.time.LocalDate.now()).total),()->times.open(id));
@@ -746,6 +759,7 @@ final class Studio extends Ui {
         label(box,"只读访问",18,fg,true);
         note(box,"选择专用书籍文件夹，自动识别漫画、版本和卷册。支持 TXT 和无加密 EPUB 小说。");
         action(box,"导入文件夹",true,this::importFolder);space(box,0,8);
+        pair(box,"导入小说文件夹",this::importNovels,"打开小说文件",this::openNovelFile);
         pair(box,"增量检查",()->scan(null,false),"完整扫描",()->scan(null,true));
         scanState=note(box,store.status);
         heading(content,"已授权来源");
@@ -756,7 +770,12 @@ final class Studio extends Ui {
             note(source,s.files.size()+" 个文件 · "+(s.scanned==0?"尚未完成":android.text.format.DateFormat.format("MM-dd HH:mm",s.scanned))+
                     " · "+modeName(s.mode));
             if(!s.issue.isEmpty())note(source,s.issue).setTextColor(alert);
-            setting(source,"重新授权或定位","选择原目录",()->pick(s.mode));
+            note(source,s.novelCounts());
+            if("comic".equals(s.mode)){
+                setting(source,"同时导入小说","保留漫画与进度",()->scan(Uri.parse(s.tree),true,"mixed"));
+            }
+            if(Catalog.NOVEL_FILE.equals(s.mode))setting(source,"重新授权","选择原文件",this::openNovelFile);
+            else setting(source,"重新授权或定位","选择原目录",()->pick(s.mode));
             setting(source,"解除来源关联","保留原书",()->confirm("解除 "+s.title+" 的关联","解除本应用的读取权限。相同文件在其他授权来源下仍可用。保留各卷进度，重新授权后可恢复。","解除",()->store.detach(s.tree,err->{toast(err.isEmpty()?store.status:err);reload();})));
         }
         for(Catalog.Book b:lib.index.books.values())if(lib.record(b.id).optBoolean("removed")){
@@ -795,6 +814,7 @@ final class Studio extends Ui {
         switch(mode){
             case "categories":return "按分类整理";
             case "comic":return "仅漫画";
+            case Catalog.NOVEL_FILE:return "小说文件";
             case "text":return "仅小说（TXT / EPUB）";
             case "book":return "单本作品";
             case "versions":return "按子目录分版本";
@@ -808,12 +828,35 @@ final class Studio extends Ui {
                     ()->mutate(lib::startIndexRecovery,this::importFolder));
         }else pick(Catalog.AUTO);
     }
+    void importNovels(){
+        if(lib.requiresIndexRecovery()){importFolder();return;}
+        pick("text");
+    }
+    void openNovelFile(){
+        if(lib.requiresIndexRecovery()){importFolder();return;}
+        a.startActivityForResult(PhoneStore.novelPicker(),36);
+    }
     void pick(String mode){
         importMode=mode;a.startActivityForResult(PhoneStore.picker(false),31);
     }
-    void scan(Uri add,boolean full){
-        store.refresh(add,importMode,full,msg->{
+    void scan(Uri add,boolean full){scan(add,full,importMode);}
+    void scan(Uri add,boolean full,String mode){
+        store.refresh(add,mode,full,msg->{
             if(!live())return;
+            if(add!=null&&msg.isEmpty()){
+                if("text".equals(mode)||"mixed".equals(mode)||Catalog.NOVEL_FILE.equals(mode)){
+                    search="";filter=0;group="";category="小说";
+                }
+                if(Catalog.NOVEL_FILE.equals(mode)){
+                    for(Catalog.Source source:lib.index.sources)if(source.tree.equals(add.toString())&&!source.files.isEmpty()){
+                        Catalog.Entry entry=source.files.get(0);
+                        if(!lib.enabled(entry.book))toast("这本书曾被隐藏，请在书库管理中恢复");
+                        else if(!entry.problem.isEmpty())toast(entry.problem);
+                        else read(obj("vol",entry.vol));
+                        reload();return;
+                    }
+                }
+            }
             toast(msg.isEmpty()?store.status:msg);reload();
         });
         if(store.scanning.get())toast(add==null?"正在检查书库":"正在识别书籍…");
@@ -822,6 +865,7 @@ final class Studio extends Ui {
         if(code!=Activity.RESULT_OK||data==null||data.getData()==null)return;
         Uri selection=data.getData();
         if(request==31){scan(selection,false);return;}
+        if(request==36){scan(selection,false,Catalog.NOVEL_FILE);return;}
         if(request>=40&&request<49){
             int scope=(request-40)/3,source=(request-40)%3;
             String file="PaperFerry-Logs-"+System.currentTimeMillis()+".zip";

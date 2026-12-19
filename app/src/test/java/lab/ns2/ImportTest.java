@@ -27,6 +27,11 @@ import static org.robolectric.Shadows.shadowOf;
 public class ImportTest {
     static final String AUTH="lab.ns2.test.documents", ROOT="primary:Download/Shelf";
 
+    // Robolectric swaps the Application per test. Do not reuse a previous
+    // test's process singleton with its old grants and already populated shelf.
+    @org.junit.Before public void isolateStore(){
+        org.robolectric.util.ReflectionHelpers.setStaticField(PhoneStore.class,"shared",null);
+    }
     public static class Folder extends ContentProvider {
         @Override public boolean onCreate(){return true;}
         @Override public String getType(Uri u){return null;}
@@ -92,6 +97,116 @@ public class ImportTest {
             assertTrue(s.books.get(0).getBoolean("novel"));
             assertEquals(AUTO,s.lib.index.sources.get(0).mode);
             assertTrue(s.store.granted(uri));
+        }
+    }
+
+    public static class NovelFolder extends Folder {
+        static final String ID=ROOT+"/Book.EPUB";
+        @Override public Cursor query(Uri uri,String[] columns,String where,String[] args,String sort){
+            String doc=DocumentsContract.getDocumentId(uri);
+            String[] defaults={"document_id","_display_name","mime_type","_size","last_modified"};
+            MatrixCursor c=new MatrixCursor(columns==null?defaults:columns);
+            if(ROOT.equals(doc)&&!"children".equals(uri.getLastPathSegment()))
+                c.addRow(new Object[]{ROOT,"Shelf",DocumentsContract.Document.MIME_TYPE_DIR,null,null});
+            else{
+                c.addRow(new Object[]{ID,"Book","application/zip",null,2});
+                if(ROOT.equals(doc)){
+                    c.addRow(new Object[]{ROOT+"/wind.txt","wind.txt","text/plain",100,1});
+                    c.addRow(new Object[]{ROOT+"/42","月亮","application/epub+zip",123,3});
+                }
+            }
+            return c;
+        }
+    }
+    @Test public void headerProbeIsBoundedAndExcludesOrdinaryZip()throws Exception{
+        byte[] mime="application/epub+zip".getBytes(java.nio.charset.StandardCharsets.UTF_8);
+        java.util.zip.CRC32 crc=new java.util.zip.CRC32();crc.update(mime);
+        java.io.ByteArrayOutputStream buf=new java.io.ByteArrayOutputStream();
+        try(java.util.zip.ZipOutputStream zip=new java.util.zip.ZipOutputStream(buf)){
+            java.util.zip.ZipEntry entry=new java.util.zip.ZipEntry("mimetype");
+            entry.setMethod(java.util.zip.ZipEntry.STORED);entry.setSize(mime.length);entry.setCrc(crc.getValue());
+            zip.putNextEntry(entry);zip.write(mime);zip.closeEntry();
+        }
+        java.io.ByteArrayInputStream source=new java.io.ByteArrayInputStream(buf.toByteArray());
+        assertTrue(PhoneStore.epubHeader(source));assertEquals(58,buf.size()-source.available());
+        byte[] other=buf.toByteArray();other[30]='x';
+        assertFalse(PhoneStore.epubHeader(new java.io.ByteArrayInputStream(other)));
+        assertFalse(PhoneStore.epubHeader(new java.io.ByteArrayInputStream(Arrays.copyOf(other,3))));
+    }
+    @Test public void extensionFallbackAndOptInKeepComics()throws Exception{
+        assertEquals("Book.epub",sourceName("Book","root:/Book.EPUB","application/octet-stream"));
+        assertEquals("Book.EPUB",sourceName("Book．EPUB\u200b","42",null));
+        assertEquals("Book.epub",sourceName("Book","42","application/epub+zip; charset=utf-8"));
+        assertEquals("Book.pdf",sourceName("Book.pdf","42","application/epub+zip"));
+        assertFalse(supported(sourceName("archive.zip","42","application/zip")));
+        Files files=new Files("A/01.pdf","B/02.pdf","novels/read.epub","notes.txt");
+        Source old=files.scan("目录","comic",new Catalog(Collections.emptyList()));
+        Catalog prior=new Catalog(Collections.singletonList(old));
+        String mode=PhoneStore.importLayout(prior.sources,"tree","text");
+        assertEquals("mixed",mode);
+        Source updated=files.scan("目录",mode,prior);
+        assertEquals(4,updated.files.size());assertEquals(1,updated.count("epub"));assertEquals(1,updated.count("txt"));
+        Catalog after=new Catalog(Collections.singletonList(updated));
+        for(Entry original:old.files){
+            Entry item=after.docs.get(original.doc);assertEquals(original.vol,item.vol);assertEquals(original.book,item.book);
+        }
+    }
+    @Test public void phoneFolderOpensBooksAndFilePickerSharesIdentity()throws Exception{
+        NovelFolder tree=Robolectric.buildContentProvider(NovelFolder.class).create(AUTH).get();
+        ShadowContentResolver.registerProviderInternal(AUTH,tree);
+        try(org.robolectric.android.controller.ActivityController<MainActivity> c=Robolectric.buildActivity(MainActivity.class).setup()){
+            MainActivity activity=c.get();Studio s=activity.studio;
+            await(()->s.ready);s.tab("library");
+            assertTrue(find(s.content,"小说").performClick());
+            assertTrue(find(s.content,"导入小说文件夹").performClick());
+            assertEquals(Intent.ACTION_OPEN_DOCUMENT_TREE,shadowOf(activity).getNextStartedActivityForResult().intent.getAction());
+            Uri folder=DocumentsContract.buildTreeDocumentUri(AUTH,ROOT);
+            activity.onActivityResult(31,Activity.RESULT_OK,new Intent().setData(folder));
+            await(()->!s.store.scanning.get()&&!s.loading&&s.books.size()==3);
+            assertEquals(3,s.lib.view(false).getJSONArray("books").length());
+            assertTrue(s.store.status,s.store.status.contains("EPUB 2 本"));
+            View start=find(s.content,"Book · 手机阅读");
+            assertNotNull(start);assertTrue(start.performClick());
+            Intent launch=shadowOf(activity).getNextStartedActivity();
+            assertEquals(NovelActivity.class.getName(),launch.getComponent().getClassName());
+            String vol=launch.getStringExtra("vol");assertTrue(vol.matches("[0-9a-f]{32}"));
+            assertFalse(launch.getBooleanExtra("begin",true));
+            Uri treeDocument=DocumentsContract.buildDocumentUriUsingTree(folder,NovelFolder.ID);
+            shadowOf(activity.getContentResolver()).registerInputStream(treeDocument,
+                    NovelTest.epub(false,"<html><body><p>测试正文</p></body></html>"));
+            try(Fiction.Session phone=s.lib.novels.new Session("phone")){
+                JSONObject opened=phone.request(Records.obj("job","open","vol",vol));
+                assertEquals("EPUB",opened.getString("encoding"));
+                JSONObject block=phone.request(Records.obj("job","block","part",1,"token",opened.getString("token")));
+                assertTrue(block.getString("text").contains("测试正文"));
+            }
+            try(org.robolectric.android.controller.ActivityController<NovelActivity> reader=
+                    Robolectric.buildActivity(NovelActivity.class,launch).setup()){
+                assertFalse(reader.get().isFinishing());
+                ViewGroup content=reader.get().findViewById(android.R.id.content);
+                android.webkit.WebView web=(android.webkit.WebView)content.getChildAt(0);
+                assertTrue(web.getSettings().getBlockNetworkLoads());
+                assertFalse(web.getSettings().getAllowFileAccess());
+                assertFalse(web.getSettings().getDomStorageEnabled());
+            }
+            assertTrue(find(s.content,"打开小说文件").performClick());
+            Intent picker=shadowOf(activity).getNextStartedActivityForResult().intent;
+            assertEquals(Intent.ACTION_OPEN_DOCUMENT,picker.getAction());assertEquals("*/*",picker.getType());
+            assertEquals(0,picker.getFlags()&Intent.FLAG_GRANT_WRITE_URI_PERMISSION);
+            Uri file=DocumentsContract.buildDocumentUri(AUTH,NovelFolder.ID);
+            activity.onActivityResult(36,Activity.RESULT_OK,new Intent().setData(file));
+            await(()->!s.store.scanning.get()&&!s.loading&&s.lib.index.sources.size()==2);
+            assertEquals(3,s.lib.index.books.size());
+            Intent again=shadowOf(activity).getNextStartedActivity();
+            assertEquals(vol,again.getStringExtra("vol"));
+            assertEquals(NovelActivity.class.getName(),again.getComponent().getClassName());
+            assertTrue(s.store.granted(file));
+            s.scan(null,true);
+            await(()->!s.store.scanning.get()&&!s.loading);
+            assertEquals(3,s.lib.index.books.size());
+            assertEquals(2,s.lib.index.sources.size());
+            assertTrue(s.store.status,s.store.status.contains("EPUB 2 本"));
+            for(Source source:s.lib.index.sources)assertTrue(source.issue,source.issue.isEmpty());
         }
     }
 

@@ -14,6 +14,8 @@ Read your own comics on Android or share them with a Nintendo Switch 2 over your
 
 ![PaperFerry’s web shelf with sample comics in a desktop browser](docs/images/shelf.png)
 
+The local 2.0.1 test build also supports [TXT and EPUB reading](docs/使用指南.md#小说阅读) under 书库 → 小说. The public download above remains at 1.5.2.
+
 ## Import your comics
 
 Install the APK on Android 8.0 or later. Tap **＋** in the top right of 我的书房 (Home) and choose your comics folder. PaperFerry groups your books automatically. Select a title and a volume to read.

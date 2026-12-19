@@ -15,7 +15,7 @@ import static lab.ns2.Records.obj;
  * The UI and wire protocol use opaque identities, never display names as keys.
  */
 final class Catalog {
-    static final String AUTO="auto";
+    static final String AUTO="auto", NOVEL_FILE="novel-file";
     private static final Pattern EXT = Pattern.compile("(?i)\\.(pdf|jpe?g|png|webp|txt|epub)$");
     private static final Pattern END = Pattern.compile(
         "(?i)(?:vol(?:ume)?[. _-]*|第\\s*|(?:^|[^0-9]))([0-9]{1,7})\\s*(?:卷|巻|话|話|章|集|回|册)?\\s*[\\]】）)]?\\s*$");
@@ -34,6 +34,24 @@ final class Catalog {
         } catch(Exception e){throw new AssertionError(e);}
     }
     static boolean supported(String name){return EXT.matcher(name).find();}
+    static boolean novelName(String name){
+        String k=name.toLowerCase(Locale.ROOT);
+        return k.endsWith(".txt")||k.endsWith(".epub");
+    }
+    // Providers sometimes hide the extension in DISPLAY_NAME. Use the leaf of
+    // a provider's document ID or the declared book type, never the parent path.
+    static String sourceName(String display,String id,String mime){
+        String name=display==null?"":display.replaceFirst("[\\s\\p{Z}\\u200B\\uFEFF]+$","");
+        String leaf=id.substring(Math.max(id.lastIndexOf('/'),id.lastIndexOf(':'))+1);
+        if(name.isEmpty())name=novelName(leaf)?leaf:"未命名";
+        name=name.replaceFirst("(?i)．(epub|txt)$",".$1");
+        if(supported(name))return name;
+        String type=mime==null?"":mime.split(";",2)[0].trim().toLowerCase(Locale.ROOT);
+        if(novelName(leaf))return name+(leaf.toLowerCase(Locale.ROOT).endsWith(".epub")?".epub":".txt");
+        if(type.equals("application/epub+zip")||type.equals("application/epub")||type.equals("application/x-epub"))return name+".epub";
+        if(type.equals("text/plain")&&name.indexOf('.')<0)return name+".txt";
+        return name;
+    }
     static String stem(String file){return EXT.matcher(file).replaceFirst("");}
     static String clean(String name){
         String value=name.trim().replaceFirst("^(?:【(?:黑白|彩色|漫画|高清|全彩|完结|日漫)】\\s*)+","");
@@ -208,9 +226,14 @@ final class Catalog {
             for(Entry e:files)a.put(e.json());
             return obj("tree",tree,"title",title,"mode",mode,"scanned",scanned,"issue",issue,"files",a);
         }
+        int count(String format){
+            int n=0;for(Entry e:files)if(format.equals(e.ext))n++;
+            return n;
+        }
+        String novelCounts(){return "TXT "+count("txt")+" 本 · EPUB "+count("epub")+" 本";}
         boolean accepts(String name){
-            boolean novel=name.toLowerCase(Locale.ROOT).endsWith(".txt")||name.toLowerCase(Locale.ROOT).endsWith(".epub");
-            return supported(name)&&!(novel&&mode.equals("comic")||!novel&&mode.equals("text"));
+            boolean novel=novelName(name);
+            return supported(name)&&!(novel&&mode.equals("comic")||!novel&&(mode.equals("text")||mode.equals(NOVEL_FILE)));
         }
     }
 
