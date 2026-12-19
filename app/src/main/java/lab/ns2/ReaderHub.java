@@ -23,6 +23,57 @@ final class ReaderHub implements Closeable {
     private String selectedIp="";
     volatile java.util.function.LongSupplier clock=()->System.nanoTime()/1000000;
     long serial;
+    // Progress belongs to this running service, never to a screen or a saved
+    // preference. Counters in Portal are cumulative and cannot drive retries.
+    static final class Link {
+        final int done,mask,failed;
+        final long round,since;
+        Link(int done,int mask,int failed,long round,long since){
+            this.done=done;this.mask=mask;this.failed=failed;this.round=round;this.since=since;
+        }
+    }
+    volatile Link link=new Link(0,0,-1,0,0);
+    volatile Runnable linkChanged;
+    private String connecting="";
+    private final LinkedHashMap<String,Boolean> probes=new LinkedHashMap<>();
+    private void publish(int done,int mask,int failed,boolean reset){
+        Link old=link;
+        if(!reset&&old.done==done&&old.mask==mask&&old.failed==failed)return;
+        link=new Link(done,mask,failed,old.round+(reset?1:0),now());
+        Runnable listener=linkChanged;
+        if(listener!=null)listener.run(); // posts to the UI thread, never waits for it
+    }
+    private void resetLink(){
+        probes.clear();connecting="";publish(0,0,-1,true);
+    }
+    private void updateLiveness(long t){
+        for(Client client:clients.values())if(client.ready(t)){
+            if(link.done!=4){
+                probes.clear();connecting="";
+                publish(4,link.mask|8,-1,false);
+            }
+            return;
+        }
+        if(link.done==4)resetLink();
+    }
+    synchronized void portalStep(String ip,String entry,int step,boolean success){
+        if(closed||entry==null||entry.isEmpty())return;
+        updateLiveness(now());
+        if(link.done==4)return;
+        if(step==1){
+            if(!connecting.equals(ip)||link.failed>=0||now()-link.since>15000){
+                resetLink();connecting=ip;
+            }
+            bounded(probes,entry,true);
+        }else if(!connecting.equals(ip)||!probes.containsKey(entry))return;
+        if(step<=link.done)return;
+        if(!success){publish(link.done,link.mask,step-1,false);return;}
+        publish(step,link.mask|(1<<(step-1)),-1,false);
+    }
+    synchronized Link connection(){
+        updateLiveness(now());
+        return link;
+    }
     // Short-lived, phone-only portal receipts. Session expiry does not expire an
     // acknowledged position. An address alone never authenticates a landing.
     private final Map<String,String> arrivals=new LinkedHashMap<>(),landings=new LinkedHashMap<>();
@@ -165,14 +216,15 @@ final class ReaderHub implements Closeable {
             }
             if(t-c.touched>GRACE){bands.drop(c.reader.id);c.novel.close();c.reader.close();it.remove();}
         }
+        updateLiveness(t);
     }
     synchronized void retire(Client c){
         if(c.command!=null&&c.command.pending())c.command.finish("lost","");
         library.log.event("ns","ns2","leave","client",library.log.alias(c.reader.id),"duration",now()-c.joined);
-        bands.drop(c.reader.id);c.novel.close();c.reader.close();clients.remove(c.reader.id);
+        bands.drop(c.reader.id);c.novel.close();c.reader.close();clients.remove(c.reader.id);updateLiveness(now());
     }
     public synchronized void close(){
-        closed=true;bands.close();
+        closed=true;linkChanged=null;bands.close();
         for(Client c:new ArrayList<>(clients.values()))retire(c);
     }
     synchronized List<Client> targets(){
@@ -199,7 +251,7 @@ final class ReaderHub implements Closeable {
             count++;only=c;
             if(c.reader.id.equals(selected))chosen=c;
         }
-        if(count==0)return new Presence(lastActivity==0?"等待连接":"连接中断");
+        if(count==0)return new Presence(link.done>0||lastActivity==0?"等待连接":"连接中断");
         if(chosen==null){
             if(!selected.isEmpty())return new Presence("目标已断开");
             if(count!=1)return new Presence("待选择目标");
@@ -258,6 +310,11 @@ final class ReaderHub implements Closeable {
         require(clients.size()<12,"会话较多，请稍后重新连接");
         Client c=new Client(library,ip,now(),run);clients.put(c.reader.id,c);
         lastActivity=System.currentTimeMillis();
+        // Direct shelf opens skip the proxy. Joining alone never signals success.
+        if(link.done<4){
+            if(!connecting.isEmpty()&&!connecting.equals(ip))resetLink();
+            connecting=ip;publish(3,link.mask|4,-1,false);
+        }
         JSONObject out=obj("id",c.reader.id,"logging",library.log.mode(),"ahead",library.aheadMode>0);
         library.log.event("ns","ns2","join","client",library.log.alias(c.reader.id));
         String agent=landings.remove(ip+"|"+run),shape=input.optString("shape");
@@ -291,7 +348,7 @@ final class ReaderHub implements Closeable {
         if(c.disconnected||data.optBoolean("resync"))library.log.event("ns","ns2","reconnect","client",library.log.alias(c.reader.id));
         c.disconnected=false;
         c.lastPoll=seq;c.visible=data.optBoolean("visible",true);
-        c.touched=now();c.status(data);
+        c.touched=now();c.status(data);updateLiveness(c.touched);
         String scene=c.scene;
         library.heartbeat(c.reader.id,"ns",c.reader.frame.optString("book"),
                 c.visible&&scene.equals("read")&&!c.dialog&&!data.optBoolean("resync"),

@@ -119,6 +119,114 @@ public class Reader151Test {
         t.beat("s","ns",book,start+11000,false,0);
         assertEquals(64,t.summary(book,day).total);
     }
+    @Test public void cardWaitsForVisiblePollAndResetsAfterLastPeer()throws Exception{
+        try(ReaderHub hub=new ReaderHub(db)){
+            long[] t={101};hub.clock=()->t[0];
+            int[] posts={0};hub.linkChanged=()->posts[0]++;
+            assertEquals(0,hub.connection().done);
+            hub.portalStep("local","a",1,true);
+            assertEquals(1,hub.connection().done);
+            hub.portalStep("local","a",2,true);
+            assertEquals(2,hub.connection().done);
+            hub.portalStep("other","a",3,true);
+            assertEquals(2,hub.connection().done);
+            hub.portalStep("local","a",3,true);
+            String id=landed(hub,10).getString("id");
+            assertEquals(3,hub.connection().done);
+            assertEquals("等待连接",hub.presence().state);
+            hub.request("local",obj("op","poll","id",id,"poll",1,"visible",false));
+            assertEquals(3,hub.connection().done);
+            hub.request("local",obj("op","poll","id",id,"poll",2,"visible",true));
+            ReaderHub.Link live=hub.connection();
+            assertEquals(4,live.done);assertEquals(15,live.mask);
+            int calls=posts[0];
+            hub.request("local",obj("op","poll","id",id,"poll",3));
+            hub.portalStep("local","b",1,true);
+            assertSame(live,hub.connection());assertEquals(calls,posts[0]);
+            String other=hub.request("two",obj("op","join","run",31)).getString("id");
+            hub.request("two",obj("op","poll","id",other,"poll",1));
+            hub.request("local",obj("op","leave","id",id));
+            assertSame(live,hub.connection());
+            t[0]+=ReaderHub.LIVE+1;
+            assertEquals(0,hub.connection().done);
+            hub.portalStep("local","a",3,true);
+            assertEquals(0,hub.connection().done);
+            hub.request("two",obj("op","poll","id",other,"poll",2));
+            assertEquals(8,hub.connection().mask);
+            hub.request("two",obj("op","leave","id",other));
+            assertEquals(0,hub.connection().done);
+        }
+    }
+    @Test public void newAttemptDropsEarlierFailureAndUnrelatedResponses()throws Exception{
+        try(ReaderHub hub=new ReaderHub(db)){
+            hub.portalStep("local","a",1,true);
+            hub.portalStep("local","a",2,false);
+            assertEquals(1,hub.connection().failed);
+            long round=hub.link.round;
+            hub.portalStep("local","b",1,true);
+            hub.portalStep("local","a",2,true);
+            assertTrue(hub.link.round>round);assertEquals(-1,hub.link.failed);
+            assertEquals(1,hub.link.done);
+            hub.portalStep("local","b",2,true);
+            hub.portalStep("local","b",3,false);
+            assertEquals(2,hub.link.failed);
+            hub.portalStep("local","b",3,true);
+            assertEquals(-1,hub.link.failed);assertEquals(3,hub.link.done);
+        }
+    }
+    @Test public void animationCoalescesEventsAndCannotReplayOnAttach(){
+        ConnectionStrip.Timeline track=new ConnectionStrip.Timeline();
+        ReaderHub.Link first=new ReaderHub.Link(0,0,-1,0,0);
+        ReaderHub.Link last=new ReaderHub.Link(4,15,-1,0,10);
+        track.accept(first,0,true);track.accept(last,10,true);
+        track.advance(90);assertEquals(0,track.active);
+        track.advance(201);assertEquals(1,track.active);
+        track.advance(1100);assertEquals(4,track.active);assertTrue(track.complete(1100));
+        track.accept(last,5000,true);assertFalse(track.complete(5000));
+        track.accept(null,5000,false);track.accept(last,5001,true);
+        assertFalse(track.complete(5001));
+        track.accept(new ReaderHub.Link(0,0,-1,1,0),5200,true);
+        assertEquals(0,track.active);
+        track.accept(new ReaderHub.Link(4,8,-1,1,10),5300,true);
+        assertEquals(3,track.active);
+        track.advance(5800);assertTrue(track.complete(5800));
+        track.accept(null,5810,false);assertFalse(track.complete(5810));
+    }
+    @Test @Config(qualifiers="zh-rCN-w320dp-h640dp")
+    public void compactLinkReservesSpaceAndReleasesListener()throws Exception{
+        try(org.robolectric.android.controller.ActivityController<MainActivity> c=Robolectric.buildActivity(MainActivity.class).setup()){
+            Studio studio=c.get().studio;
+            studio.tab("home");
+            Services ui=studio.services;
+            ConnectionStrip lane=ui.connection;
+            assertNotNull(lane);
+            android.view.View row=(android.view.View)lane.getParent();
+            int width=ui.dp(264);
+            row.measure(android.view.View.MeasureSpec.makeMeasureSpec(width,android.view.View.MeasureSpec.EXACTLY),0);
+            row.layout(0,0,width,row.getMeasuredHeight());
+            int x=lane.getLeft(),y=ui.compactPower.getLeft(),height=row.getHeight();
+            assertTrue(x>=ui.dp(116));assertTrue(x+lane.getWidth()<=y);
+            assertTrue(y+ui.compactPower.getWidth()<=width);
+            assertTrue(ui.compactPower.getWidth()>=ui.dp(48));
+            try(ReaderHub hub=new ReaderHub(db)){
+                android.graphics.Canvas canvas=new android.graphics.Canvas();
+                lane.bind(hub,hub.connection(),true);
+                assertEquals("主机检测",lane.getContentDescription());
+                hub.portalStep("test","entry",1,true);
+                lane.bind(hub,hub.connection(),true);lane.draw(canvas);
+                assertEquals("认证响应",lane.getContentDescription());
+                hub.portalStep("test","entry",2,false);
+                lane.bind(hub,hub.connection(),true);lane.draw(canvas);
+                assertEquals("响应失败",lane.getContentDescription());
+                assertEquals(x,lane.getLeft());assertEquals(y,ui.compactPower.getLeft());
+                assertEquals(height,row.getHeight());assertNotNull(hub.linkChanged);
+                lane.bind(null,null,false);
+                assertNull(lane.getContentDescription());assertNull(hub.linkChanged);
+                lane.bind(hub,hub.connection(),false);
+                studio.tab("service");assertNull(hub.linkChanged);
+            }
+        }
+    }
     private JSONObject landed(ReaderHub hub,int run)throws Exception{
         hub.arrival("check"+run,"local");
         hub.landing("check"+run,"page-"+run,"local","synthetic-agent");

@@ -118,6 +118,7 @@ final class Portal implements Closeable {
         x.checkHost=host;
         x.checkConfig=config;
         checks.incrementAndGet();
+        if(web.hub!=null&&web.portal==this)web.hub.portalStep(x.ip,x.id,1,true);
         x.path=target.split("\\?",2)[0];
         if(!x.path.matches("/[a-zA-Z0-9._%/+~-]*")){x.path="[已省略]";throw new Bad(400);}
         if(!x.method.matches("GET|HEAD"))throw new Bad(405);
@@ -148,6 +149,7 @@ final class Portal implements Closeable {
         boolean check=!x.checkHost.isEmpty();
         boolean sent=check&&(x.status==200||x.status==302)&&x.problem.isEmpty();
         if(sent)responses.incrementAndGet();
+        if(check&&web.hub!=null&&web.portal==this)web.hub.portalStep(x.ip,x.id,2,sent);
         if(!check)denied.incrementAndGet();
         // The category and status suffice. Never retain the target, address or request.
         web.db.log.phone(sent?"network":"errors",sent?"portalSent":check?"portalFailed":"proxyDenied",
@@ -155,7 +157,10 @@ final class Portal implements Closeable {
                 "ms",(System.nanoTime()-x.nano)/1000000);
     }
     void landing(LabServer.Exchange x){
-        if(x.path.equals("/shelf")&&x.query.containsKey("entry")&&x.status==200&&x.problem.isEmpty()){
+        if(!x.path.equals("/shelf")||!x.query.containsKey("entry"))return;
+        boolean sent=x.status==200&&x.problem.isEmpty();
+        if(web.hub!=null&&web.portal==this)web.hub.portalStep(x.ip,x.query.get("entry"),3,sent);
+        if(sent){
             landings.incrementAndGet();web.db.log.phone("network","portalShelf");
         }
     }

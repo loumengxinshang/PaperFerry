@@ -39,6 +39,8 @@ function make(volume,begin,receipt){
     var paper=el('div',root,'pn-paper'),title=el('div',paper,'pn-running','正在打开…');
     var win=el('div',paper,'pn-window'),flow=el('div',win,'pn-page'),folio=el('div',paper,'pn-folio');
     var time=el('span',folio),place=el('span',folio),battery=el('span',folio);
+    var divider=el('i',paper,'pn-gutter');divider.hidden=true;
+    var pitch=0,rows=0;
     var shade=el('div',root,'pn-dim'),bars=el('div',root,'pn-bars');
     var head=el('div',bars,'pn-head'),foot=el('div',bars,'pn-foot');
     var layer=el('div',root,'pn-panel'),sheet=el('div',layer,'pn-sheet'),note=el('div',root,'pn-note');
@@ -101,7 +103,7 @@ function make(volume,begin,receipt){
     }
     function defaults(){
         return {size:32,line:16,leading:155,spacing:0,margin:ns?4:5,columns:2,theme:0,
-            font:0,indent:2,paragraph:6,top:3,bottom:3,gap:5,heading:125,align:0,divider:0,motion:2,
+            font:0,indent:2,paragraph:6,top:3,bottom:3,rowSpace:2,pageMargin:3,gap:5,heading:125,align:0,divider:0,motion:2,
             left:0,zone:32,pinch:0,immersive:1,awake:1,volume:1,header:1,footer:1,day:0,night:3,
             light:ns?100:75,dark:ns?90:32,follow:1,speed:1,inset:0,ahead:1,reverse:0,ink:1,nightInk:1,inkVersion:1,
             swipeLight:0,vertical:1,remaining:1,nightFollow:0,animation:1,lite:0,turnAxis:1,textRate:1,
@@ -312,6 +314,9 @@ function make(volume,begin,receipt){
             Object.keys(r.prefs).forEach(function(k){prefs[k]=r.prefs[k];});
             if(r.prefs.turnAxis===undefined)prefs.turnAxis=prefs.speed;
             if(!prefs.outerSplit)prefs.marginRight=prefs.margin;
+            // Import legacy spacing once. Scroll settings stay independent.
+            if(r.prefs.rowSpace===undefined)prefs.rowSpace=Math.round(prefs.paragraph/3);
+            if(r.prefs.pageMargin===undefined)prefs.pageMargin=Math.max(prefs.top,prefs.bottom);
             if(r.prefs.line&&!r.prefs.leading)prefs.leading=r.prefs.line*10;
             if(!r.prefs.inkVersion){
                 if(r.prefs.ink===2)prefs.ink=1;
@@ -396,8 +401,11 @@ function make(volume,begin,receipt){
     function atEnd(){
         return part.index===info.parts-1&&(scroll?win.scrollTop+win.clientHeight>=win.scrollHeight-2:page===pages-1);
     }
+    function positionPart(){
+        return offset<part.start?part.index-1:part.index;
+    }
     function save(){
-        if(shown&&part&&info&&!turning&&!other)send({part:part.index,offset:offset,end:atEnd()});
+        if(shown&&part&&info&&!turning&&!other)send({part:positionPart(),offset:offset,end:atEnd()});
     }
     // Three adjacent blocks, 12,000 UTF-16 units each. One background request.
     function targets(){
@@ -479,8 +487,11 @@ function make(volume,begin,receipt){
         function render(b){
             if(!active()||serial!==turnSerial)return;
             cold=null;metric('novelBlock',Date.now()-began,1,hit);
-            var old=part,ready=stage&&stage._book===b&&
+            var old=part,ready=stage&&stage._book===b&&(fromStep||stage._plain)&&prefs.columns!==3&&
                 (where===-1||!where||where===b.start)&&canStage();
+            if(fromStep&&fromStep.carry!==undefined)ready=false;
+            var slice=!ready&&fromStep&&old&&!scroll?turnSlice(b):null;
+            if(fromStep&&fromStep.carry!==undefined)slice={previous:old,start:fromStep.carry};
             if(old&&old!==b)snapshot(true);
             else finishTurn();
             if(old&&old.index!==b.index)pre[old.index]=old;
@@ -497,12 +508,19 @@ function make(volume,begin,receipt){
                 useFrame(node);pages=node._pages;page=where===-1?pages-1:0;
                 var fit=node._edgePage===page?node._edge:spread(page,node);
                 position(fit);collectImages();
-                if(where===-1)offset=fit.offset;
+                if(where===-1||fromStep)offset=fit.offset;
                 status();
             }else{
-                layout();
-                if(where===-1){offset=firstVisible();status();}
+                layout(slice);
+                if(!scroll&&(where===-1||fromStep)){offset=visibleFit.offset;status();}
             }
+            // Opening a bookmark in the carried tail must restore the same
+            // complete spread as a forward turn, without saving an interim page.
+            if(!scroll&&!fromStep&&where!==-1&&page===pages-1&&pages>1&&flow._stop<part.size){
+                var resume=offset;finishTurn();
+                go(part.index+1,0,0,{carry:visibleFit.offset,restore:resume});return;
+            }
+            if(fromStep&&fromStep.restore!==undefined){offset=fromStep.restore;status();}
             if(old&&!scroll)animate(direction,gesture);
             var id=renderId;
             tick(function(){
@@ -519,7 +537,7 @@ function make(volume,begin,receipt){
             var cancel=call('block',{part:index},render,function(msg){
                 if(serial!==turnSerial)return;
                 cold=null;turnAt=0;
-                failure(msg,function(){go(index,where);});
+                failure(msg,function(){go(index,where,gesture,fromStep);});
             });
             if(cold)cold.cancel=cancel;
         }
@@ -568,6 +586,14 @@ function make(volume,begin,receipt){
             anchors.push({lo:i,hi:end,node:node});i=end;
         }
         if(para&&part.start+text.length<part.size&&text.charAt(text.length-1)!=='\n')para.style.marginBottom='0';
+        // A single box for all styled runs of one title. Keep the original
+        // text nodes so Range and bookmark offsets survive line clamping.
+        var titles=frag.querySelectorAll('.pn-heading');
+        for(var t=0;t<titles.length;t++){
+            var h=titles[t],wrap=el('span',null,'pn-heading-text');
+            while(h.firstChild)wrap.appendChild(h.firstChild);
+            h.appendChild(wrap);
+        }
         flow.appendChild(frag);
     }
     function glyph(i,node){
@@ -586,8 +612,8 @@ function make(volume,begin,receipt){
     function firstVisible(at,node){
         node=node||flow;
         var b=node._book,needle=scroll?win.scrollTop-flow.offsetTop:(at===undefined?page:at);
-        var lo=0,hi=b.text.length-1;
-        if(needle<=0||!node._anchors.length)return b.start;
+        var lo=0,hi=node._stop-b.start-1;
+        if(needle<=0||!node._anchors.length)return node._begin;
         while(lo<hi){
             var mid=(lo+hi)>>1;
             if(glyph(mid,node)<needle-.5)lo=mid+1;else hi=mid;
@@ -694,49 +720,71 @@ function make(volume,begin,receipt){
         prev.disabled=part.chapter===0;next.disabled=part.chapter===info.chapters-1;
         trail.hidden=!historyPoint;showFlag();illustrations();
     }
-    // Multicolumn layout leaves the last partial line (or widow) unused.
-    // Measure the visible text, not the full-height paragraph fragments.
-    // Both columns share one shift so their first lines remain aligned.
-    function spread(at,node){
-        var b=node._book,first=firstVisible(at,node);
-        var end=at+1<node._pages?firstVisible(at+1,node)-b.start:b.text.length;
-        var start=first-b.start,list=node._anchors,lo=0,hi=list.length;
-        while(lo<hi){var mid=(lo+hi)>>1;if(list[mid].hi<=start)lo=mid+1;else hi=mid;}
-        var base=node.getBoundingClientRect(),height=node.clientHeight;
-        var top=height,bottom=0,range=d.createRange(),left=base.left+at*stride;
-        for(var i=lo;i<list.length&&list[i].lo<end;i++){
-            var a=list[i],boxes;
-            if(a.node.nodeType===3){
-                range.setStart(a.node,Math.max(0,start-a.lo));
-                range.setEnd(a.node,Math.min(a.hi,end)-a.lo);
-                boxes=range.getClientRects();
-            }else boxes=a.node.getClientRects();
-            for(var j=0;j<boxes.length;j++){
-                var box=boxes[j];
-                if(!box.width||box.right<=left||box.left>=left+width)continue;
-                top=Math.min(top,box.top-base.top);
-                bottom=Math.max(bottom,box.bottom-base.top);
-            }
-        }
-        // Leave a short closing page or illustration anchored to the top.
-        var rest=height-bottom,limit=Math.min(height*.25,prefs.size*prefs.leading/100*3);
-        var shift=rest>=0&&rest<=limit&&top>=0&&top<=limit?Math.round((rest-top)/2):0;
-        return {offset:first,end:b.start+end,y:shift};
+    // Cache native line-break locations, not per-page vertical corrections.
+    // The first glyph of page n+1 is also the exclusive end of page n.
+    function boundary(at,node){
+        if(at===0)return node._begin;
+        if(at>=node._pages)return node._stop;
+        var cache=node._breaks||(node._breaks={});
+        if(cache[at]===undefined)cache[at]=firstVisible(at,node);
+        return cache[at];
     }
-    function placePage(node,at,fit){
-        node.style.transform='translateX('+(-stride*at)+'px) translateY('+fit.y+'px)';
+    function spread(at,node){
+        return {offset:boundary(at,node),end:boundary(at+1,node)};
+    }
+    function placePage(node,at){
+        node.style.transform='translateX('+(-stride*at)+'px)';
     }
     var visibleFit=null,columnHint=null;
     function position(fit){
         if(scroll)flow.style.transform='none';
         else{
-            visibleFit=fit||spread(page,flow);placePage(flow,page,visibleFit);
+            visibleFit=fit||spread(page,flow);placePage(flow,page);
         }
         win.scrollLeft=0;
     }
-    function frameFor(b){
-        var node=el('div',null,'pn-page');node._book=b;
-        build(node,b);return node;
+    // Transport blocks are independent of chapter boundaries. Move the last
+    // screen into the next block's layout so a short block tail never stands
+    // alone. The original offsets (including the previous part) remain valid.
+    function pageLimit(){
+        return pages>1&&page<pages-1&&flow._stop===part.start+part.text.length&&flow._stop<part.size?pages-1:pages;
+    }
+    function turnSlice(b){
+        if(!part||scroll||part.chapter!==b.chapter)return null;
+        if(b.index===part.index+1){
+            var start=boundary(pageLimit(),flow);
+            if(start>=part.start&&start<b.start)return {previous:part,start:start};
+        }else if(b.index===part.index-1&&flow._begin<part.start&&flow._begin>b.start){
+            return {stop:flow._begin};
+        }
+        return null;
+    }
+    function frameFor(b,slice){
+        var node=el('div',null,'pn-page');node._book=b;node._plain=!slice;
+        node._begin=b.start;node._stop=b.start+b.text.length;
+        if(!slice){build(node,b);return node;}
+        // Only compose the transient input to build(); do not attach another
+        // block to the rendered page or modify the shared prefetch entries.
+        var text=b.text,marks=[],continued=b.continued,delta=0;
+        if(slice.previous){
+            var old=slice.previous,cut=slice.start-old.start;
+            node._begin=slice.start;delta=b.start-slice.start;
+            text=old.text.slice(cut)+text;
+            continued=cut?old.text.charAt(cut-1)!=='\n':old.continued;
+            old.marks.forEach(function(m){
+                var from=Math.max(m[0],cut),len=m[0]+m[1]-from;
+                if(len>0)marks.push([from-cut,len,m[2]]);
+            });
+        }else{
+            node._stop=slice.stop;text=text.slice(0,slice.stop-b.start);
+        }
+        b.marks.forEach(function(m){
+            var from=m[0]+delta,len=Math.min(m[1],text.length-from);
+            if(len>0)marks.push([from,len,m[2]]);
+        });
+        build(node,{continued:continued,text:text,marks:marks,start:node._begin,size:b.size});
+        if(delta)node._anchors.forEach(function(a){a.lo-=delta;a.hi-=delta;});
+        return node;
     }
     function useFrame(node){
         flow=node;part=node._book;
@@ -744,8 +792,9 @@ function make(volume,begin,receipt){
     function collectImages(){
         pictures=Array.prototype.slice.call(win.querySelectorAll('.pn-figure'));
     }
-    function layout(){
+    function layout(slice){
         if(!part)return;
+        if(shown&&offset<part.start){go(part.index-1,offset);return;}
         var started=Date.now();
         clearArt();
         dropStage();
@@ -761,36 +810,53 @@ function make(volume,begin,receipt){
         appearance();
         scroll=prefs.columns===3;
         win.style.left=prefs.margin+'%';win.style.right=(prefs.outerSplit?prefs.marginRight:prefs.margin)+'%';
-        // Equal page furniture, even if just the header or footer is enabled.
-        // Keep an explicitly larger user margin on either side.
+        // Snap the typesetting area once. Page turns never move the baselines.
+        // Scroll mode keeps independent margins and paragraph spacing.
         var height=paper.clientHeight,band=!prefs.quiet&&(prefs.header||prefs.footer)?(ns?38:34):0;
-        win.style.top=Math.max(band,Math.round(height*prefs.top/100))+'px';
-        win.style.bottom=Math.max(band,Math.round(height*prefs.bottom/100))+'px';
+        var above=Math.max(band,Math.round(height*prefs.top/100));
+        var below=Math.max(band,Math.round(height*prefs.bottom/100));
+        if(!scroll){
+            var usable=Math.max(2,height-2*Math.max(band,Math.round(height*prefs.pageMargin/100)));
+            pitch=Math.min(Math.floor(usable/2),Math.round(prefs.size*prefs.leading/100)+prefs.rowSpace);
+            rows=Math.max(2,Math.floor(usable/pitch));
+            above=below=(height-rows*pitch)/2;
+        }
+        win.style.top=above+'px';win.style.bottom=below+'px';
         title.style.left=folio.style.left=folio.style.right=prefs.margin+'%';
         win.style.overflowY=scroll?'auto':'hidden';win.style.touchAction=scroll?'pan-y':'none';
         width=win.clientWidth;gap=Math.round(Math.max(12,width*prefs.gap/100));
         columns=prefs.columns===2||(!prefs.columns&&width>=660&&width>win.clientHeight)?2:1;
         // A two-column spread needs nine full-width characters on each side.
         if(width<18*(prefs.size+prefs.spacing)+gap)columns=1;
-        win.className='pn-window'+(columns===2?' pn-two':'')+(columns===2&&prefs.divider?' pn-rule':'')+(scroll?' pn-continuous':'');
+        win.className='pn-window'+(columns===2?' pn-two':'')+(scroll?' pn-continuous':'');
         var s=win.style;
-        s.fontSize=prefs.size+'px';s.lineHeight=prefs.leading/100;s.letterSpacing=prefs.spacing+'px';
+        s.fontSize=prefs.size+'px';s.lineHeight=scroll?prefs.leading/100:pitch+'px';s.letterSpacing=prefs.spacing+'px';
+        divider.hidden=columns!==2||!prefs.divider;
+        if(!divider.hidden){
+            divider.style.left=(win.offsetLeft+Math.floor(width/2))+'px';
+            divider.style.top=divider.style.bottom=(above+Math.round(rows*pitch*.04))+'px';
+        }
+        if(!scroll){
+            s.setProperty('--row',pitch+'px');
+            s.setProperty('--title-size',Math.min(Math.round(prefs.heading*prefs.size/100),Math.floor(pitch*.9))+'px');
+            s.setProperty('--art-rows',Math.max(1,Math.floor(rows*.58))*pitch+'px');
+        }
         s.textAlign=prefs.align?'left':'justify';
         s.setProperty('--indent',prefs.indent+'em');s.setProperty('--para',prefs.paragraph+'px');
         s.setProperty('--heading',prefs.heading+'%');s.setProperty('--image',Math.max(36,Math.floor(win.clientHeight*.58))+'px');
-        if(!flow||flow._book!==part){
-            var node=frameFor(part);clear(win);win.appendChild(node);useFrame(node);
+        if(!flow||flow._book!==part||slice||!flow._plain){
+            var node=frameFor(part,slice);clear(win);win.appendChild(node);useFrame(node);
         }else{
             while(win.firstChild!==flow)win.removeChild(win.firstChild);
             while(win.lastChild!==flow)win.removeChild(win.lastChild);
         }
-        s=flow.style;
+        s=flow.style;flow._breaks=null;
         s.height=scroll?'auto':win.clientHeight+'px';s.width=scroll?'100%':width+'px';
         s.columnCount=s.webkitColumnCount=scroll?'auto':String(columns);
         s.columnGap=s.webkitColumnGap=gap+'px';
         stride=width+gap;page=0;s.transform='none';win.scrollLeft=0;
         pages=flow._pages=scroll?1:Math.max(1,Math.ceil((flow.scrollWidth+gap-1)/stride));
-        var point=glyph(offset-part.start);
+        var point=slice?(slice.stop?pages-1:0):glyph(offset-part.start);
         if(scroll){
             pendingY=-1;surround();pendingY=Math.max(0,point-2);
             restoreY();
@@ -820,7 +886,7 @@ function make(volume,begin,receipt){
             var keep={},edge=0;
             [direction,direction*2,-direction].forEach(function(delta){
                 var target=page+delta;
-                if(target>=0&&target<pages){
+                if(target>=0&&target<pageLimit()){
                     keep[target]=starts[target]||spread(target,flow);
                 }else if(!edge){
                     var side=delta<0?-1:1,neighbor=part.index+side;
@@ -837,14 +903,14 @@ function make(volume,begin,receipt){
             var b=edge&&pre[part.index+edge];
             if(stage&&stage._book!==b){win.removeChild(stage);stage=null;}
             if(!b||stage){prepareImage();return;}
-            stage=frameFor(b);stage.classList.add('pn-staged');
+            stage=frameFor(b,turnSlice(b));stage.classList.add('pn-staged');
             stage.setAttribute('aria-hidden','true');
             stage.style.cssText=flow.style.cssText;stage.style.transform='none';
             win.appendChild(stage);
             stage._pages=Math.max(1,Math.ceil((stage.scrollWidth+gap-1)/stride));
             stage._edgePage=edge<0?stage._pages-1:0;
             stage._edge=spread(stage._edgePage,stage);
-            placePage(stage,stage._edgePage,stage._edge);prepareImage();
+            placePage(stage,stage._edgePage);prepareImage();
         },repeated?16:32);
     }
     // Anchoring the current block lets the browser scroll across both ends
@@ -930,9 +996,10 @@ function make(volume,begin,receipt){
             });
         }
     };
-    var outgoing=null,slide=null;
+    var outgoing=null,slide=null,outgoingAnimation=null,swiping=0;
     function finishTurn(){
-        clearTimeout(watchDog);
+        clearTimeout(watchDog);swiping=0;
+        if(outgoingAnimation){outgoingAnimation.cancel();outgoingAnimation=null;}
         if(slide){slide.onfinish=null;slide.cancel();slide=null;}
         win.classList.remove('pn-lift');
         if(win._anim){win._anim.onfinish=null;win._anim.cancel();win._anim=null;}
@@ -964,13 +1031,14 @@ function make(volume,begin,receipt){
     var repeated=false;
     function slideTime(){
         var length=[215,155,100][prefs.animation];
-        return repeated?Math.min(length,[150,115,82][prefs.speed]):length;
+        return repeated?Math.min(length,[132,96,68][prefs.speed]):length;
     }
     function shiftPage(dir,gesture){
         var from=flow.style.transform;
         if(prefs.motion===2||gesture)snapshot(false);else finishTurn();
         page+=dir;
         var fit=starts[page]||spread(page,flow);
+        if(visibleFit)starts[page-dir]=visibleFit;
         offset=fit.offset;position(fit);
         if(!gesture&&!prefs.lite&&prefs.motion===1&&flow.animate){
             // Slide the existing columns together inside the clipped window.
@@ -994,7 +1062,7 @@ function make(volume,begin,receipt){
             return node.animate([{transform:'translateX('+a+'px)'},{transform:'translateX('+b+'px)'}],options);
         }
         if(prefs.motion===1){
-            move(outgoing,-x*fraction,-x);
+            outgoingAnimation=move(outgoing,-x*fraction,-x);
             win._anim=move(win,x*(1-fraction),0);
         }else if((gesture||dir)>0){
             // Right to left: lift the old sheet, revealing a stationary page.
@@ -1005,11 +1073,12 @@ function make(volume,begin,receipt){
             win.classList.add('pn-lift');
             win._anim=move(win,-width*(1-fraction),0);
         }
+        swiping=gesture||0;
         win._anim.onfinish=finishTurn;
         watchDog=setTimeout(finishTurn,230);
     }
     function step(dir,gesture,held,key,stamp){
-        if(closing||panel||paused||d.hidden||!part)return;
+        if(closing||panel||paused||d.hidden||!part||tracking&&touch)return;
         var now=Date.now();
         if(turning&&cold&&cold.dir!==dir){
             cancelInput(true);turnAt=0;
@@ -1036,7 +1105,7 @@ function make(volume,begin,receipt){
                 lastTop=scrollTarget=win.scrollTop;scrollPosition();commitScroll();approach(dir);recordTurn();return;
             }
             approach(dir);
-        }else if(page+dir>=0&&page+dir<pages){
+        }else if(page+dir>=0&&page+dir<pageLimit()){
             shiftPage(dir,gesture);return;
         }
         if(scroll){
@@ -1048,7 +1117,7 @@ function make(volume,begin,receipt){
     function jump(index,where){
         if(!part||turning)return;
         flushScroll();
-        historyPoint={part:part.index,offset:offset};
+        historyPoint={part:positionPart(),offset:offset};
         closePanel();go(index,where);
     }
     function undo(){
@@ -1238,7 +1307,8 @@ function make(volume,begin,receipt){
     function visibleMarks(){
         if(!info||!part||!info.marks.length)return [];
         return info.marks.filter(function(m){
-            if(!scroll)return m.part===part.index&&visibleFit&&m.offset>=visibleFit.offset&&m.offset<visibleFit.end;
+            if(!scroll)return visibleFit&&m.offset>=visibleFit.offset&&m.offset<visibleFit.end&&
+                m.part===(m.offset<part.start?part.index-1:part.index);
             var node=win.firstChild;
             while(node&&node._book.index!==m.part)node=node.nextSibling;
             if(!node||node.offsetTop+node.offsetHeight<=win.scrollTop||node.offsetTop>=win.scrollTop+win.clientHeight)return false;
@@ -1571,7 +1641,7 @@ function make(volume,begin,receipt){
             else if(key==='follow')prefs[isNight()?'nightFollow':'follow']=value;
             else if(key==='preset'){
                 var v=[[150,3,4],[155,6,ns?4:5],[195,10,8]][value];
-                prefs.leading=v[0];prefs.paragraph=v[1];prefs.margin=prefs.marginRight=v[2];prefs.outerSplit=0;
+                prefs.leading=v[0];prefs.paragraph=v[1];prefs.rowSpace=Math.round(v[1]/3);prefs.margin=prefs.marginRight=v[2];prefs.outerSplit=0;
             }else if(key==='theme'){
                 prefs.theme=value;prefs[isNight()?'night':'day']=value;
             }else if(key==='nightMode')prefs.theme=isNight()?prefs.day:prefs.night;
@@ -1597,7 +1667,8 @@ function make(volume,begin,receipt){
             if(key==='nightMode')return isNight()?1:0;
             if(key==='preset'){
                 var n=[150,155,195].indexOf(prefs.leading);
-                return prefs.paragraph===[3,6,10][n]&&prefs.margin===[4,ns?4:5,8][n]?n:-1;
+                var spacing=prefs.columns===3?prefs.paragraph===[3,6,10][n]:prefs.rowSpace===[1,2,3][n];
+                return spacing&&prefs.margin===[4,ns?4:5,8][n]?n:-1;
             }
             return prefs[key];
         }
@@ -1656,11 +1727,13 @@ function make(volume,begin,receipt){
         function fine(){
             range('leading','行距',120,260,5,function(n){return (n/100).toFixed(2);});
             range('spacing','字距',0,6,1);
-            range('paragraph','段间距',0,24,1);
+            if(prefs.columns===3)range('paragraph','段间距',0,24,1);
+            else range('rowSpace','行间留白',0,8,1,function(n){return '+'+n+' px';});
             range('margin',ns?'左边距':'左右边距',0,15,1,pct);
             if(ns)range('marginRight','右边距',0,15,1,pct);
-            range('top','上边距',0,15,1,pct);
-            range('bottom','下边距',0,15,1,pct);
+            if(prefs.columns===3){
+                range('top','上边距',0,15,1,pct);range('bottom','下边距',0,15,1,pct);
+            }else range('pageMargin','上下边距',0,15,1,pct);
             range('indent','首行缩进',0,2,1,function(n){return n+' 字';});
             range('heading','标题字号',100,175,5,pct);
             choice('align','对齐',['两端对齐','左对齐']);
@@ -1768,7 +1841,7 @@ function make(volume,begin,receipt){
             },ns?'含全局肩键':'保留其他设置');
             link('恢复本端默认排版',function(){
                 var initial=defaults();
-                'size leading spacing paragraph margin marginRight outerSplit indent align heading top bottom columns divider gap theme day motion ink nightInk'.split(' ').forEach(function(field){prefs[field]=initial[field];});
+                'size leading spacing paragraph rowSpace pageMargin margin marginRight outerSplit indent align heading top bottom columns divider gap theme day motion ink nightInk'.split(' ').forEach(function(field){prefs[field]=initial[field];});
                 changed();notify('已恢复默认排版');
             });
             link('返回书架',exit);
@@ -1786,7 +1859,7 @@ function make(volume,begin,receipt){
     // Keep the reading cursor untouched while the finger is down. Preview
     // from the current typeset columns or an already received neighbour.
     var pinching=null,swipeDir=0,tracking=null,dragStart=0,touchAt=0,lightStart=0,gestureMode='';
-    var releaseSpeed=0,edgeDrag=0,lightTimer=0,swipeLight=el('div',root,'pn-light-meter');
+    var releaseSpeed=0,edgeDrag=0,dragOrigin=0,lightTimer=0,swipeLight=el('div',root,'pn-light-meter');
     var lamp=el('i',swipeLight),lampText=el('b',swipeLight);
     swipeLight.hidden=true;
     function lightLevel(n){
@@ -1810,6 +1883,7 @@ function make(volume,begin,receipt){
         }else if(g.preview.parentNode)g.preview.parentNode.removeChild(g.preview);
     }
     function springBack(){
+        edgeDrag=0;
         var g=tracking;
         if(!g||!win.animate){discardDrag();return;}
         g.anim=[];
@@ -1826,9 +1900,8 @@ function make(volume,begin,receipt){
         if(tracking&&(tracking.forward!==forward||!tracking.preview&&pre[part.index+dir]))discardDrag();
         if(!tracking){
             finishTurn();
-            var at=page+dir,node,fit,preview,edge=null,slideMode=prefs.motion===1;
-            if(at>=0&&at<pages){
-                fit=starts[at]||spread(at,flow);
+            var at=page+dir,node,preview,edge=null,slideMode=prefs.motion===1;
+            if(at>=0&&at<pageLimit()){
                 // A slide by controller still shifts the original columns. Reuse a
                 // single text layer only once a touch preview actually needs one.
                 if(slideMode&&!leaf&&canStage()&&!pictures.length)leaf=copyWindow(false,true);
@@ -1846,15 +1919,14 @@ function make(volume,begin,receipt){
                     if(stage&&stage._book===b){
                         edge=node=stage;node.classList.remove('pn-staged');preview.appendChild(node);
                     }else{
-                        node=frameFor(b);node.style.cssText=flow.style.cssText;node.style.transform='none';
+                        node=frameFor(b,turnSlice(b));node.style.cssText=flow.style.cssText;node.style.transform='none';
                         preview.appendChild(node);node._pages=Math.max(1,Math.ceil((node.scrollWidth+gap-1)/stride));
                     }
                     at=dir<0?node._pages-1:0;
-                    fit=edge&&edge._edgePage===at?edge._edge:spread(at,node);
                 }
             }
             if(preview){
-                placePage(node,at,fit);applyPreparedImage(node);
+                placePage(node,at);applyPreparedImage(node);
                 preview.classList.remove('pn-parked');preview.classList.add('pn-outgoing');
                 if(!slideMode)(forward?win:preview).classList.add('pn-lift');
                 tracking={forward:forward,preview:preview,slide:slideMode,edge:edge,span:slideMode?paper.clientWidth:width};
@@ -1872,11 +1944,23 @@ function make(volume,begin,receipt){
         var a=e.touches[0],b=e.touches[1];return Math.sqrt(Math.pow(a.clientX-b.clientX,2)+Math.pow(a.clientY-b.clientY,2));
     }
     win.addEventListener('touchstart',function(e){
+        // Sample the actual compositor position once on re-grab. Relative to
+        // the committed sheet, the old page is now the reverse preview.
+        dragOrigin=0;
+        if(!scroll&&swiping&&outgoing&&shown&&!turning&&e.touches.length===1&&canStage()){
+            var lifted=prefs.motion===2&&swiping>0;
+            var panelX=(lifted?outgoing:win).getBoundingClientRect().left;
+            var restX=paper.getBoundingClientRect().left+win.offsetLeft;
+            var residual=panelX-restX+(lifted?width:0);
+            if(Math.abs(residual)>2)dragOrigin=residual;
+        }
+        if(!scroll&&(slide||outgoing))finishTurn();
         discardDrag();dragStart=releaseSpeed=0;touchAt=Date.now();gestureMode='';
         lightStart=prefs?(isNight()?prefs.dark:prefs.light):75;
         if(!ns&&prefs&&prefs.swipeLight&&!scroll&&(isNight()?prefs.nightFollow:prefs.follow)&&native.currentLight)
             lightStart=clamp(native.currentLight()||lightStart,1,100);
         touchNow();pendingY=-1;touch=e.touches.length===1?e.touches[0]:null;swipeDir=0;
+        if(dragOrigin&&touch)trackPage(dragOrigin);
         if(e.touches.length===2&&prefs&&prefs.pinch){
             pinching={size:prefs.size,at:pinchDistance(e)||1};flushScroll();e.preventDefault();
         }
@@ -1892,6 +1976,7 @@ function make(volume,begin,receipt){
                 else if(!ns&&touch.clientX>win.getBoundingClientRect().right-width*.19&&touch.clientY<win.getBoundingClientRect().top+86&&dy>0)gestureMode='mark';
                 else if(!ns&&prefs.swipeLight&&touch.clientX<win.getBoundingClientRect().left+width*.18&&Math.abs(dy)>Math.abs(dx)*1.5)gestureMode='light';
                 else gestureMode='vertical';
+                if(dragOrigin&&gestureMode!=='page'){discardDrag();dragOrigin=0;}
             }
             if(gestureMode==='mark'){
                 e.preventDefault();notify(dy>72?'松手切换书签':'下拉切换书签',410);
@@ -1900,7 +1985,7 @@ function make(volume,begin,receipt){
                 prefs[isNight()?'dark':'light']=level;prefs[isNight()?'nightFollow':'follow']=0;
                 changed('light');lightLevel(level);
             }else if(gestureMode==='page'&&prefs.motion&&!prefs.lite){
-                e.preventDefault();trackPage(dx);
+                e.preventDefault();trackPage(dx+dragOrigin);
             }
         }else if(touch&&scroll&&e.touches.length){
             swipeDir=e.touches[0].clientY<touch.clientY?1:-1;
@@ -1918,9 +2003,10 @@ function make(volume,begin,receipt){
         if(gestureMode==='light'){suppressTap=Date.now()+450;return;}
         if(tracking){
             suppressTap=Date.now()+450;
-            var distance=Math.abs(dx),fast=distance>25&&distance/Math.max(1,Date.now()-touchAt)>.45;
+            var distance=Math.abs(dx),elapsed=Math.max(1,Date.now()-touchAt);
+            var speed=distance/elapsed,fast=distance>22&&speed>.43;
             if(tracking.forward!==(dx<0)||(!fast&&distance<width*.27)){springBack();return;}
-            releaseSpeed=distance/Math.max(1,Date.now()-touchAt);
+            releaseSpeed=speed;
             dragStart=tracking.fraction;discardDrag();
             step((dx<0?1:-1)*(prefs.reverse?-1:1),dx<0?1:-1);dragStart=0;return;
         }
@@ -2026,7 +2112,7 @@ function make(volume,begin,receipt){
         var recovery=info?{rev:rev,stamp:info.stamp,encoding:info.encoding,
             style:(styleDirty||styleBusy||styleFailed)?clone(prefs):null}:null;
         if(recovery&&shown&&part&&!turning&&!other&&(unsent||saveBusy||queued||dirtyPosition)){
-            recovery.position={part:part.index,offset:offset};
+            recovery.position={part:positionPart(),offset:offset};
         }
         launch(false,null,recovery);
     };

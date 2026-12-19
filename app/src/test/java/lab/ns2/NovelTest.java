@@ -37,6 +37,15 @@ public class NovelTest {
         v=Objects.requireNonNull(found);
     }
     static ByteArrayInputStream bytes(String text){return new ByteArrayInputStream(text.getBytes(UTF_8));}
+    @Test public void pagedGridAndScrollSettingsAreIndependent()throws Exception{
+        JSONObject both=Fiction.style(obj("paragraph",19,"top",6,"bottom",9,"rowSpace",0,"pageMargin",3));
+        assertEquals(19,both.getInt("paragraph"));assertEquals(6,both.getInt("top"));
+        assertEquals(9,both.getInt("bottom"));assertEquals(0,both.getInt("rowSpace"));
+        assertEquals(3,both.getInt("pageMargin"));
+        assertFalse(Fiction.style(obj("top",8)).has("pageMargin"));
+        assertThrows(IllegalArgumentException.class,()->Fiction.style(obj("rowSpace",9)));
+        assertThrows(IllegalArgumentException.class,()->Fiction.style(obj("pageMargin",16)));
+    }
     @Test public void mixedCatalogAndTextMode(){
         assertEquals(3,db.index.books.size());
         assertTrue(v.edition.book.novel);

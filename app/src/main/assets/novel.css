@@ -45,7 +45,7 @@
 #pn .pn-window:not(.pn-continuous)>.pn-page{position:absolute;top:0;left:0}
 #pn .pn-staged{visibility:hidden;pointer-events:none}
 #pn .pn-toc .pn-list{-webkit-overflow-scrolling:touch}
-#pn .pn-rule:after{content:'';position:absolute;top:2%;bottom:2%;left:50%;width:1px;background:var(--line);pointer-events:none}
+#pn .pn-gutter{position:absolute;z-index:3;width:1px;background:var(--line);opacity:.58;pointer-events:none}
 #pn .pn-page{position:relative;display:flow-root;box-sizing:border-box;column-fill:auto;-webkit-column-fill:auto;line-break:strict;word-break:normal;overflow-wrap:anywhere;word-wrap:break-word;white-space:pre-wrap;orphans:2;widows:2;-webkit-font-smoothing:antialiased}
 #pn[data-ink="1"] .pn-page{font-weight:520}
 #pn[data-ink="2"] .pn-page{font-weight:650}
@@ -216,7 +216,23 @@
 #pn .pn-heading{font-kerning:normal}
 #pn .pn-page .pn-heading{line-height:1.35;padding:.34em 0 .52em;break-after:avoid-column}
 #pn .pn-heading+div{break-before:avoid-column;orphans:2}
-#pn .pn-rule:after{opacity:.58;top:4%;bottom:4%}
+/* The same integral row pitch applies to every paginated column. */
+#pn .pn-window:not(.pn-continuous) .pn-page,
+#pn .pn-window:not(.pn-continuous) .pn-page div{
+  orphans:1;widows:1;break-before:auto;break-after:auto;-webkit-column-break-before:auto;-webkit-column-break-after:auto
+}
+#pn .pn-window:not(.pn-continuous) .pn-page div{min-height:var(--row);margin:0;line-height:var(--row)}
+#pn .pn-window:not(.pn-continuous) .pn-page .pn-heading{
+  display:flex;flex-direction:column;justify-content:center;height:calc(2 * var(--row));padding:0;
+  font-size:var(--title-size);overflow:hidden;break-inside:avoid;-webkit-column-break-inside:avoid
+}
+#pn .pn-window:not(.pn-continuous) .pn-heading-text{
+  display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden;max-height:calc(2 * var(--row));
+  line-height:var(--row);white-space:normal;text-overflow:ellipsis
+}
+#pn .pn-window:not(.pn-continuous) .pn-figure{height:var(--art-rows)}
+#pn .pn-folio span:last-child{min-width:4em;text-align:right;justify-content:flex-end}
+#pn .pn-folio span:nth-child(2){white-space:nowrap;text-overflow:ellipsis}
 #pn .pn-panel{background:rgba(18,24,22,.085)}
 #pn .pn-panel[data-mode="light"],#pn .pn-panel[data-mode="quick"]{background:transparent}
 #pn .pn-panel[data-mode="conflict"],#pn .pn-panel[data-mode="error"]{background:var(--veil)}

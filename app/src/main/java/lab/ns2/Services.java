@@ -21,6 +21,7 @@ final class Services extends Ui {
     final SharedPreferences options;
     TextView summary,details,stages,live,remoteState,caption,receipt,toggle,remoteSelect,health,protection,traffic;
     Switch compactPower;
+    ConnectionStrip connection;
     ReaderHub.Command command;
     String target="",addressNote="";
     LinearLayout controls;
@@ -31,6 +32,7 @@ final class Services extends Ui {
         super(studio.main);host=studio;main=studio.main;options=main.prefs;
     }
     void clear(){
+        if(connection!=null){connection.unbind();connection=null;}
         theme();summary=details=stages=live=remoteState=caption=receipt=toggle=remoteSelect=health=null;
         protection=traffic=null;compactPower=null;
         seek=null;buttons.clear();dragging=false;
@@ -117,11 +119,21 @@ final class Services extends Ui {
     }
     void compact(){
         LinearLayout card=tile(host.content);LinearLayout row=group(card,true,0);
-        icon(row,"service",23,accent);space(row,10,0);
+        boolean small=width()<365;
+        padding(card,small?10:15,11);
+        icon(row,"service",small?20:23,accent);space(row,small?6:10,0);
         LinearLayout info=group(row,false,0);flex(info);
         summary=line(info,"阅读服务已停止",16,fg);
         live=line(info,"运行 00:00:00",13,muted);live.setPadding(0,dp(5),0,0);
+        summary.setTextSize(small?15:16);live.setTextSize(small?12:13);
+        float scale=Math.min(1.2f,a.getResources().getConfiguration().fontScale);
+        connection=new ConnectionStrip(a);connection.configure(this,this::tick);
+        int room=width()-36-(small?20+26+3:30+33+7)-48;
+        int lane=Math.max(75,Math.min(small?88:108,room-Math.round(106*scale)));
+        row.addView(connection,new LinearLayout.LayoutParams(dp(lane),dp(63*scale)));
+        space(row,small?3:7,0);
         compactPower=new Switch(a);compactPower.setShowText(false);
+        compactPower.setGravity(Gravity.CENTER);compactPower.setMinWidth(dp(48));
         compactPower.setContentDescription("启动或停止阅读服务");
         android.content.res.ColorStateList colors=new android.content.res.ColorStateList(
             new int[][]{{android.R.attr.state_checked},{}},new int[]{accent,muted});
@@ -129,7 +141,7 @@ final class Services extends Ui {
         compactPower.setTrackTintList(new android.content.res.ColorStateList(
             new int[][]{{android.R.attr.state_checked},{}},new int[]{mix(accent,this.card,.58f),mix(muted,this.card,.6f)}));
         compactPower.setOnClickListener(v->power());
-        row.addView(compactPower,new LinearLayout.LayoutParams(W,dp(48)));
+        row.addView(compactPower,new LinearLayout.LayoutParams(dp(48),dp(48)));
         click(card,()->host.tab("service"));tick();
     }
     void panel(){
@@ -262,12 +274,18 @@ final class Services extends Ui {
             Portal proxy=web==null?null:web.portal;
             LabService service=LabService.active;
             boolean running=web!=null&&web.listening(),on=running||service!=null&&!service.stopping;
+            ReaderHub.Link link=running&&hub!=null&&on&&!restarting&&service!=null&&!service.stopping?hub.connection():null;
             String state=running&&hub!=null?hub.presence().state:on?"等待恢复":"阅读服务已停止";
             if(!running&&LabService.state.startsWith("启动失败"))state=toggle==null?"启动失败":LabService.state;
             if(LabService.state.equals("启动中")||LabService.state.equals("正在停止"))state=LabService.state;
             if(service!=null&&!service.gatewayNote.isEmpty())state="热点待核对";
             long uptime=service!=null?SystemClock.elapsedRealtime()-service.since:running?System.currentTimeMillis()-web.started:0;
-            summary.setText(state);
+            if(connection!=null){
+                connection.bind(link==null?null:hub,link,proxy!=null&&proxy.listening());
+                if(link!=null&&"连接中断".equals(state))state="等待重连";
+                if(connection.completing()&&"已连接".equals(state))state="等待连接";
+            }
+            if(!state.contentEquals(summary.getText()))summary.setText(state);
             live.setText(a.getString(R.string.uptime,ServiceStatus.duration(uptime)));
             if(compactPower!=null){
                 compactPower.setEnabled(!restarting&&!state.equals("正在停止"));
@@ -302,9 +320,11 @@ final class Services extends Ui {
                             (client.scene.equals("read")||client.scene.equals("menu")))reading=true;
                     String stage=reading?"阅读页已连接":connected?"已进入书架":
                         proxy==null||!proxy.listening()?"认证代理未启动":
-                        proxy.landings.get()>0?"已响应书架请求，等待主机连接":
-                        proxy.responses.get()>0?"已发送认证响应，等待访问书架":
-                        proxy.checks.get()>0?"已收到网络检测，等待发送响应":"等待主机网络检测";
+                        link==null?"等待服务恢复":link.failed==1?"认证响应失败，请核对热点并重新连接":
+                        link.failed==2?"书架加载失败，请重新连接":
+                        link.done>=3?"已响应书架请求，等待主机连接":
+                        link.done==2?"已发送认证响应，等待访问书架":
+                        link.done==1?"已收到网络检测，等待发送响应":"等待主机网络检测";
                     String detail=proxy==null?"":a.getString(R.string.connection_counts,
                             proxy.checks.get(),proxy.responses.get(),proxy.landings.get());
                     stages.setText(a.getString(R.string.connection_progress,stage,detail));

@@ -93,9 +93,9 @@ final class Fiction {
                 "speed","inset","ahead","reverse","ink","nightInk","leading",
                 "remaining","vertical","swipeLight","nightFollow","animation","lite","inkVersion",
                 "turnAxis","textRate","hand","volumeReverse","volumeRate","orientation","marginRight",
-                "quiet","autoSeconds","autoClock","fastSkip","outerSplit"};
-        int[] min={12,12,0,0,0,0,0,0,0, 0,0,2,100,0,0,0,0,20,0, 0,0,0,0,0,0,3,1,1,0, 0,0,0,0,0,0,120, 0,0,0,0,0,0,0, 0,0,0,0,0,0,0, 0,3,0,0,0};
-        int[] max={48,26,6,15,3,5,2,2,24, 15,15,12,175,1,1,2,1,44,1, 1,1,1,1,1,5,4,100,100,1, 2,96,1,1,2,2,260, 1,1,1,1,2,1,1, 2,2,2,1,2,2,15, 1,300,1,2,1};
+                "quiet","autoSeconds","autoClock","fastSkip","outerSplit","rowSpace","pageMargin"};
+        int[] min={12,12,0,0,0,0,0,0,0, 0,0,2,100,0,0,0,0,20,0, 0,0,0,0,0,0,3,1,1,0, 0,0,0,0,0,0,120, 0,0,0,0,0,0,0, 0,0,0,0,0,0,0, 0,3,0,0,0,0,0};
+        int[] max={48,26,6,15,3,5,2,2,24, 15,15,12,175,1,1,2,1,44,1, 1,1,1,1,1,5,4,100,100,1, 2,96,1,1,2,2,260, 1,1,1,1,2,1,1, 2,2,2,1,2,2,15, 1,300,1,2,1,8,15};
         for(int i=0;i<names.length;i++)if(raw.has(names[i])){
             int value=raw.optInt(names[i],-1);
             require(value>=min[i]&&value<=max[i],"排版参数无效");put(sanitized,names[i],names[i].equals("font")?0:value);
