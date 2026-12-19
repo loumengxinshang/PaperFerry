@@ -408,6 +408,38 @@ final class Library {
                 "time",System.currentTimeMillis(),"note",""));
         put(r,"marks",marks);save(next);return true;
     }
+    synchronized boolean novelMark(Volume v,String encoding,int chapter,int offset,boolean add)throws IOException{
+        String id=v.edition.book.id;
+        require(enabled(id)&&anyVolume(v.id).stamp.equals(v.stamp)&&v.edition.book.novel,"书籍已变更");
+        JSONObject next=copy(data),r=ensure(ensure(next,"books"),id);
+        JSONArray list=array(r,"novelMarks");
+        for(int i=0;i<list.length();i++){
+            JSONObject m=list.optJSONObject(i);
+            if(v.id.equals(m.optString("vol"))&&v.stamp.equals(m.optString("stamp"))&&
+                    encoding.equals(m.optString("encoding"))&&chapter==m.optInt("chapter")&&offset==m.optInt("offset")){
+                if(add)return true;
+                list.remove(i);save(next);return false;
+            }
+        }
+        if(!add)return false;
+        require(list.length()<500,"本书已有 500 个书签，请先删除部分书签");
+        list.put(obj("vol",v.id,"stamp",v.stamp,"encoding",encoding,"chapter",chapter,
+            "offset",offset,"time",System.currentTimeMillis()));
+        put(r,"novelMarks",list);save(next);return true;
+    }
+    private void validateNovelMarks(Book b,JSONArray marks){
+        require(b.novel&&marks!=null&&marks.length()<=500,"小说书签格式无效");
+        for(int i=0;i<marks.length();i++){
+            JSONObject m=marks.optJSONObject(i);
+            require(m!=null,"书签格式无效");
+            subset(m,Arrays.asList("vol","stamp","encoding","chapter","offset","time"));
+            Volume v=anyVolume(m.optString("vol"));
+            require(v.edition.book==b&&v.stamp.equals(m.optString("stamp"))&&m.optInt("chapter",-1)>=0&&
+                m.optInt("chapter")<Novel.MAX_CHAPTERS&&m.optInt("offset",-1)>=0&&m.optInt("offset")<64000000&&
+                m.optLong("time")>0&&(v.entry(1).ext.equals("epub")?"EPUB".equals(m.optString("encoding")):
+                    Arrays.asList(Novel.ENCODINGS).contains(m.optString("encoding"))),"小说书签与当前文件不符");
+        }
+    }
     JSONObject observed(String id){return obj("rev",revision(id),"last",last(id));}
     synchronized JSONObject commit(String session,String device,long step,long base,JSONObject point)throws IOException{
         Volume v=anyVolume(point.optString("vol"));
@@ -567,7 +599,7 @@ final class Library {
         save(next);
     }
     // Backup format deliberately omits all grants, document URIs and filenames.
-    private static final List<String> PROGRESS=Arrays.asList("last","positions","marks","edition","rev");
+    private static final List<String> PROGRESS=Arrays.asList("last","positions","marks","novelMarks","edition","rev");
     private static final List<String> CONFIG=Arrays.asList("name","group","favorite","related","cover","ns","phone");
     synchronized JSONObject backup(boolean config){
         JSONObject books=obj(),all=object(data,"books");
@@ -582,7 +614,12 @@ final class Library {
             for(String target:Arrays.asList("phone","ns","novel-phone","novel-ns")){
                 if(!target.startsWith("novel-")||data.has(target))put(out,target,object(data,target));
             }
-        }else if(data.has("readingTime")||time.dirty)put(out,"readingTime",time.export());
+        }else{
+            if(data.has("readingTime")||time.dirty)put(out,"readingTime",time.export());
+            for(String id:keys(books))if(object(books,id).has("novelMarks")){
+                put(out,"novelMarkVersion",1);break;
+            }
+        }
         return copy(out);
     }
     private static void subset(JSONObject j,List<String> allowed){
@@ -628,11 +665,17 @@ final class Library {
                 JSONObject m=marks.optJSONObject(i);String vol=m.optString("vol");
                 required.put(vol,Math.max(required.getOrDefault(vol,1),m.optInt("page")));
             }
+            JSONArray pins=array(row,"novelMarks");
+            for(int i=0;i<pins.length();i++){
+                JSONObject pin=pins.optJSONObject(i);require(pin!=null,"小说书签格式无效");
+                required.putIfAbsent(pin.optString("vol"),1);
+            }
             for(Map.Entry<String,Integer> target:required.entrySet()){
                 Volume v=anyVolume(target.getKey());
                 if(v.edition.book.novel){
                     JSONObject point=positions.optJSONObject(v.id);
                     if(point!=null)novels.verify(v,point);
+                    if(pins.length()>0)novels.verifyMarks(v,pins);
                 }else if(v.pdf)try(Document document=engine.open(v)){
                     int pages=document.count();
                     require(target.getValue()<=pages,"原 PDF 页数已变化，请核实版本");
@@ -645,7 +688,7 @@ final class Library {
     synchronized int restore(JSONObject input,boolean config,boolean apply)throws IOException{
         require("NS2-Reader/1".equals(input.optString("format"))&&
                 (config?"config":"progress").equals(input.optString("kind"))&&input.optJSONObject("books")!=null,"备份类型或格式不匹配");
-        subset(input,config?Arrays.asList("format","kind","books","ns","phone","app","mapping","novel-phone","novel-ns"):Arrays.asList("format","kind","books","readingTime"));
+        subset(input,config?Arrays.asList("format","kind","books","ns","phone","app","mapping","novel-phone","novel-ns"):Arrays.asList("format","kind","books","readingTime","novelMarkVersion"));
         ReadingTime restored=!config&&input.has("readingTime")?ReadingTime.parse(input.optJSONArray("readingTime")):null;
         input=realign(input,index,true);
         JSONObject next=copy(data),all=ensure(next,"books"),books=object(input,"books");
@@ -690,10 +733,14 @@ final class Library {
                     JSONObject p=in.optJSONObject("last");validatePoint(id,p,false);
                     require(samePlace(object(positions,p.optString("vol")),p),"续读位置与卷进度不符");
                 }
+                if(in.has("novelMarks"))validateNovelMarks(b,in.optJSONArray("novelMarks"));
                 require(!in.has("marks")||in.optJSONArray("marks")!=null,"书签类型无效");
                 JSONArray marks=array(in,"marks");for(int i=0;i<marks.length();i++)validatePoint(id,marks.optJSONObject(i),true);
             }
-            for(String key:config?CONFIG:PROGRESS)out.remove(key);
+            for(String key:config?CONFIG:PROGRESS){
+                if(key.equals("novelMarks")&&!in.has(key)&&!input.has("novelMarkVersion"))continue;
+                out.remove(key);
+            }
             merge(out,copy(in));
             if(!config){
                 put(out,"rev",++counter);

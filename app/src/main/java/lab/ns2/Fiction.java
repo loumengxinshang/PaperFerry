@@ -12,10 +12,13 @@ final class Fiction {
     final Library library;
     private final Map<String,Novel> opened=new HashMap<>();
     private File directory;
+    private NovelIndex indexes;
     Fiction(Library library){this.library=library;}
     private synchronized File dir()throws IOException{
         if(directory==null){
-            directory=new File(library.engine.privateCache(library.root),"novel-session");
+            File cache=library.engine.privateCache(library.root);
+            directory=new File(cache,"novel-session");
+            indexes=new NovelIndex(cache);
             File[] stale=directory.listFiles();
             if(stale!=null)for(File f:stale)if(f.isFile()&&f.getName().matches("pf(body|book)-[0-9]+\\.(bin|epub)"))f.delete();
         }
@@ -33,15 +36,28 @@ final class Fiction {
         }
         if(n==null){
             require(opened.size()<6,"打开的小说太多，请先退出其他阅读页");
+            Entry src=v.entry(1);
+            String diskKey=Catalog.key(key);
+            boolean reuse=src.modified>0&&src.size>0;
+            File folder=dir();
+            // Re-open through the provider even on a hit, so a lost grant never
+            // exposes cached text. Unknown file versions are session-only.
             try(InputStream in=library.engine.text(v)){
-                n=Novel.build(dir(),in,epub,charset);
+                require(in!=null,"来源不可用");
+                if(reuse)n=indexes.read(diskKey,epub);
+                if(n==null&&reuse&&!epub&&!"自动".equals(charset)&&!opened.containsKey(prefix+"自动")){
+                    Novel old=indexes.read(Catalog.key(prefix+"自动"),false);
+                    if(old!=null&&old.encoding.equals(charset)){n=old;key=prefix+"自动";}
+                }
+                if(n==null)n=Novel.build(folder,in,epub,charset);
             }
             opened.put(key,n);
+            if(reuse&&n.cacheId==null)indexes.publish(diskKey,n,opened.values());
         }
         n.refs++;return n;
     }
     private synchronized void release(Novel n){
-        if(n!=null&&--n.refs==0){opened.values().remove(n);n.close();}
+        if(n!=null&&--n.refs==0){opened.values().remove(n);indexes.release(n,opened.values());}
     }
     void verify(Volume v,JSONObject point)throws Exception{
         Novel n=acquire(v,point.optString("encoding","自动"));
@@ -51,14 +67,37 @@ final class Fiction {
                     &&point.optInt("offset")<n.chapters.get(index).size,"小说或章节已变化，无法恢复到原位置");
         }finally{release(n);}
     }
+    void verifyMarks(Volume v,JSONArray list)throws Exception{
+        Set<String> checked=new HashSet<>();
+        for(int i=0;i<list.length();i++){
+            JSONObject first=list.optJSONObject(i);
+            if(!v.id.equals(first.optString("vol")))continue;
+            String encoding=first.optString("encoding");
+            if(!checked.add(encoding))continue;
+            Novel n=acquire(v,encoding);
+            try{
+                for(int k=i;k<list.length();k++){
+                    JSONObject m=list.optJSONObject(k);
+                    if(!v.id.equals(m.optString("vol"))||!encoding.equals(m.optString("encoding")))continue;
+                    int ch=m.optInt("chapter",-1),pos=m.optInt("offset",-1);
+                    require(ch>=0&&ch<n.chapters.size()&&pos>=0&&pos<n.chapters.get(ch).size,"小说书签已超出正文范围");
+                }
+            }finally{release(n);}
+        }
+    }
     static JSONObject style(JSONObject raw){
         JSONObject sanitized=obj();
-        String[] names={"size","line","spacing","margin","columns","theme","font","indent","paragraph"};
-        int[] min={14,13,0,0,0,0,0,0,0},max={48,26,6,12,3,4,2,2,20};
+        String[] names={"size","line","spacing","margin","columns","theme","font","indent","paragraph",
+                "top","bottom","gap","heading","align","divider","motion","left","zone","pinch",
+                "immersive","awake","volume","header","footer","day","night","light","dark","follow",
+                "speed","inset","ahead","reverse","ink","nightInk","leading"};
+        int[] min={12,12,0,0,0,0,0,0,0, 0,0,2,100,0,0,0,0,20,0, 0,0,0,0,0,0,3,5,5,0, 0,0,0,0,0,0,120};
+        int[] max={48,26,6,15,3,5,2,2,24, 15,15,12,175,1,1,2,1,44,1, 1,1,1,1,1,5,4,100,100,1, 2,96,1,1,2,2,260};
         for(int i=0;i<names.length;i++)if(raw.has(names[i])){
             int value=raw.optInt(names[i],-1);
-            require(value>=min[i]&&value<=max[i],"排版参数无效");put(sanitized,names[i],value);
+            require(value>=min[i]&&value<=max[i],"排版参数无效");put(sanitized,names[i],names[i].equals("font")?0:value);
         }
+        if(sanitized.has("day"))require(sanitized.optInt("day")!=3&&sanitized.optInt("day")!=4,"日间主题无效");
         return sanitized;
     }
     final class Session implements AutoCloseable {
@@ -94,7 +133,23 @@ final class Fiction {
                     "encodings",new JSONArray(Arrays.asList(Novel.ENCODINGS)),"chapters",n.chapters.size(),
                     "parts",n.parts.size(),"length",n.length,"rev",revision,
                     "offset",offset,"part",n.locate(page,offset),"cover",!n.cover.isEmpty(),
-                    "prefs",library.novelStyle(device),"prefetch",library.aheadMode>0);
+                    "prefs",library.novelStyle(device),"prefetch",library.aheadMode>0,
+                    "groups",n.volumes(),"marks",marks(v.edition.book.id));
+        }
+        JSONArray marks(String id){
+            JSONArray result=new JSONArray(),all=array(library.record(id),"novelMarks");
+            for(int i=all.length()-1;i>=0;i--){
+                JSONObject m=all.optJSONObject(i);
+                if(m!=null&&volume.id.equals(m.optString("vol"))&&volume.stamp.equals(m.optString("stamp"))&&
+                        book.encoding.equals(m.optString("encoding"))){
+                    int chapter=m.optInt("chapter",-1),off=m.optInt("offset",-1);
+                    if(chapter>=0&&chapter<book.chapters.size()&&off>=0&&off<book.chapters.get(chapter).size)
+                        result.put(obj("chapter",chapter,"offset",off,"title",book.chapters.get(chapter).name,
+                                "part",book.locate(chapter,off),"time",m.optLong("time"),"percent",
+                                Math.min(99,(int)(100L*(book.chapters.get(chapter).start+off)/book.length))));
+                }
+            }
+            return result;
         }
         boolean valid(Volume v){
             Volume current=library.index.volumes.get(v.id);
@@ -110,6 +165,14 @@ final class Fiction {
             require(valid(volume),"小说已更新或来源不可用，请重新打开");
             String id=volume.edition.book.id;
             switch(op){
+                case "position":return book.position(input.optInt("absolute",-1));
+                case "marks":return obj("marks",marks(id));
+                case "bookmark":{
+                    int ch=input.optInt("chapter",-1),pos=input.optInt("offset",-1);
+                    require(ch>=0&&ch<book.chapters.size()&&pos>=0&&pos<book.chapters.get(ch).size,"书签位置无效");
+                    boolean added=library.novelMark(volume,book.encoding,ch,pos,input.optBoolean("add"));
+                    return obj("added",added,"marks",marks(id));
+                }
                 case "toc":return obj("rows",book.toc(input.optInt("start",0)));
                 case "locate":{
                     int page=input.optInt("chapter",-1),offset=input.optInt("offset",0);

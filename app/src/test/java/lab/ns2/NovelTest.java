@@ -145,4 +145,76 @@ public class NovelTest {
             assertThrows(IllegalArgumentException.class,()->Fiction.style(obj("size",9999)));
         }
     }
+    @Test public void novelBookmarksAreIndependentAndPortable()throws Exception{
+        try(Fiction.Session phone=db.novels.new Session("phone");Fiction.Session ns=db.novels.new Session("ns")){
+            JSONObject init=open(phone),peer=open(ns);
+            long rev=save(phone,init,2,13254,0).getLong("rev");
+            JSONObject old=db.backup(false);
+            JSONObject req=obj("job","bookmark","chapter",1,"offset",13254,"token",init.get("token"),"add",true);
+            assertTrue(phone.request(req).getBoolean("added"));
+            assertEquals(1,phone.request(req).getJSONArray("marks").length());
+            JSONObject pins=ns.request(obj("job","marks","token",peer.get("token")));
+            assertEquals(13254,pins.getJSONArray("marks").getJSONObject(0).getInt("offset"));
+            assertEquals(rev,db.revision(v.edition.book.id));
+            JSONObject backup=db.backup(false);db.verifyFiles(backup);
+            db.restore(old,false,true);
+            assertEquals(1,open(ns).getJSONArray("marks").length());
+            req.put("add",false);assertFalse(phone.request(req).getBoolean("added"));
+            assertEquals(0,open(ns).getJSONArray("marks").length());
+            db.restore(backup,false,true);assertEquals(1,open(ns).getJSONArray("marks").length());
+            req.put("offset",10000000);
+            assertThrows(IllegalArgumentException.class,()->phone.request(req));
+            backup.getJSONObject("books").getJSONObject(v.edition.book.id).getJSONArray("novelMarks")
+                .getJSONObject(0).put("chapter",999);
+            assertThrows(IllegalArgumentException.class,()->db.verifyFiles(backup));
+        }
+    }
+    @Test public void seekPreviewAndFontLockNeverWriteProgress()throws Exception{
+        try(Fiction.Session ns=db.novels.new Session("ns")){
+            JSONObject meta=open(ns);
+            int target=BODY.indexOf("第二章")+13254;
+            JSONObject req=obj("job","position","absolute",target,"token",meta.get("token"));
+            JSONObject p=ns.request(req);
+            assertEquals(1,p.getInt("chapter"));assertEquals(13254,p.getInt("offset"));assertEquals(2,p.getInt("part"));
+            assertEquals(0,db.revision(v.edition.book.id));
+            assertThrows(IllegalArgumentException.class,()->ns.request(req.put("absolute",BODY.length())));
+            JSONObject style=Fiction.style(obj("font",2,"leading",165,"size",12,"theme",5,"header",0,"inset",96,"light",70));
+            assertEquals(0,style.getInt("font"));assertEquals(165,style.getInt("leading"));
+            assertThrows(IllegalArgumentException.class,()->Fiction.style(obj("inset",200)));
+        }
+    }
+    @Test public void cacheSurvivesCloseAndRejectsDamagedIndex()throws Exception{
+        try(Fiction.Session phone=db.novels.new Session("phone")){open(phone);}
+        File[] indexes=new File(root,"novel-index").listFiles((f,s)->s.endsWith(".idx"));
+        assertNotNull(indexes);assertEquals(1,indexes.length);
+        File index=indexes[0],body=new File(index.getPath().replace(".idx",".bin"));
+        assertTrue(body.setLastModified(60000));long old=body.lastModified();
+        Library fresh=new Library(root,db.engine);
+        try(Fiction.Session ns=fresh.novels.new Session("ns")){
+            JSONObject meta=open(ns);
+            assertEquals(2,meta.getInt("chapters"));
+            assertEquals(old,body.lastModified());
+            assertTrue(ns.request(obj("job","block","token",meta.get("token"),"part",2)).getBoolean("continued"));
+        }
+        try(FileOutputStream stream=new FileOutputStream(index)){stream.write(3);}
+        try(Fiction.Session ns=fresh.novels.new Session("ns")){
+            assertEquals(2,open(ns).getInt("chapters"));
+            assertTrue(index.length()>8);assertNotEquals(old,body.lastModified());
+        }
+        assertEquals(3,opens);
+    }
+    @Test public void virtualDirectoryExposesVolumeHeadersAndPosition()throws Exception{
+        StringBuilder text=new StringBuilder("第一卷 旅途\n");
+        for(int i=1;i<=1500;i++){
+            if(i==1001)text.append("第二卷 回程\n");
+            text.append("第").append(i).append("章 雨\n湖面\n");
+        }
+        try(Novel n=Novel.build(root,bytes(text.toString()),false,"自动")){
+            assertEquals(1502,n.chapters.size());
+            assertEquals(2,n.volumes().length());
+            assertEquals(1001,n.volumes().getInt(1));
+            assertEquals(60,n.toc(1000).length());
+            assertEquals("第1500章 雨",n.position(n.length-1).getString("title"));
+        }
+    }
 }

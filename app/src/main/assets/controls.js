@@ -219,7 +219,7 @@ function analog(axes,c,t){
     function axis(n){var v=axes[n]||0;return Math.abs(v)<.24?0:v;}
     function active(n){return !!(axis(n)||axis(n+1));}
     if(S.novel){
-        PaperNovel.axis(axes[0]||axes[2]||0,axes[1]||axes[3]||0,t);
+        PaperNovel.axis(axis(0)||axis(2),axis(1)||axis(3),t);
         return;
     }
     var was=deflected;
@@ -360,7 +360,7 @@ function touch(e){
 function attach(){
     if(window.ReaderInput){
         S.control=window.ReaderInput.attach(S,{dispatch:dispatch,
-            edge:function(src,down,t){if(S.panel==='settings')S.preferences.edge(src,down,t);},reset:interrupt,trace:release,adapt:adapt,analog:analog,tracking:function(){return deflected&&S.reading&&!S.panel&&!S.modal;},map:mapped,axesOnly:true,
+            edge:function(src,down,t){if(S.panel==='settings')S.preferences.edge(src,down,t);},reset:interrupt,trace:release,adapt:adapt,analog:analog,tracking:function(){return (S.novel&&PaperNovel.moving())||deflected&&S.reading&&!S.panel&&!S.modal;},map:mapped,axesOnly:true,
             keyboard:function(e,t){if(scrollKey&&e.repeat)scrollKey.pulse=t;},
             config:function(c,mismatch){
                 cfg=c;keyLabels(c);

@@ -15,7 +15,7 @@ import static lab.ns2.Records.obj;
 import static java.nio.charset.StandardCharsets.*;
 
 /** Bounded phone-side text index. Positions count UTF-16 units, never screen pages.
- * Derived files are private, random-named and unlinked after the last reader leaves. */
+ * Derived files live only in the phone’s private cache. */
 final class Novel implements Closeable {
     static final int BLOCK=12000, MAX_CHAPTERS=50000, MAX_BLOCKS=65536;
     static final String[] ENCODINGS={"自动","UTF-8","GB18030","GBK","GB2312","Big5","UTF-16LE","UTF-16BE"};
@@ -23,7 +23,8 @@ final class Novel implements Closeable {
     final List<Chapter> chapters=new ArrayList<>();
     final List<Part> parts=new ArrayList<>();
     final List<String> pictures=new ArrayList<>();
-    final File text;
+    File text;
+    String cacheId;
     File archive;
     String title="",author="",encoding="",cover="";
     int length,refs;
@@ -40,6 +41,7 @@ final class Novel implements Closeable {
         long seek;
         int styles;
     }
+    Novel(File restored,String id){text=restored;cacheId=id;}
     private Novel(File dir)throws IOException{
         text=File.createTempFile("pfbody-",".bin",dir);
     }
@@ -58,6 +60,7 @@ final class Novel implements Closeable {
         }finally{book.output=null;if(!success)book.close();}
     }
     public void close(){
+        if(cacheId!=null)return;
         text.delete();
         if(archive!=null)archive.delete();
     }
@@ -110,6 +113,24 @@ final class Novel implements Closeable {
         while(low+1<high){int mid=(low+high)>>>1;if(parts.get(mid).start<=offset)low=mid;else high=mid;}
         return low;
     }
+    JSONObject position(int absolute){
+        require(absolute>=0&&absolute<length,"进度超出范围");
+        int lo=0,hi=chapters.size();
+        while(lo+1<hi){int i=(lo+hi)>>>1;if(chapters.get(i).start<=absolute)lo=i;else hi=i;}
+        Chapter c=chapters.get(lo);int offset=absolute-c.start;
+        return obj("part",locate(lo,offset),"chapter",lo,"offset",offset,"title",c.name);
+    }
+    private JSONArray volumes;
+    synchronized JSONArray volumes(){
+        if(volumes!=null)return volumes;
+        JSONArray out=new JSONArray();
+        Pattern tag=Pattern.compile("(?iu)^(?:第[ ０-９0-9一二三四五六七八九十百千零〇两]+卷|卷[ ０-９0-9一二三四五六七八九十百千零〇两]+|volume +[0-9ivxlcdm]+).*");
+        for(int i=0;i<chapters.size();i++){
+            String s=chapters.get(i).name;
+            if(tag.matcher(s).matches())out.put(i);
+        }
+        volumes=out;return out;
+    }
     JSONObject block(int i)throws IOException{
         require(i>=0&&i<parts.size(),"章节位置无效");
         Part p=parts.get(i);Chapter c=chapters.get(p.chapter);
@@ -124,7 +145,13 @@ final class Novel implements Closeable {
             }
         }
         return obj("index",i,"chapter",p.chapter,"title",c.name,"start",p.start,"size",c.size,"absolute",c.start+p.start,
-                "text",new String(bytes,UTF_8),"marks",styles);
+                "text",new String(bytes,UTF_8),"marks",styles,"continued",p.start>0&&!previousEndsLine(i));
+    }
+    private boolean previousEndsLine(int index)throws IOException{
+        Part prev=parts.get(index-1);
+        try(RandomAccessFile in=new RandomAccessFile(text,"r")){
+            in.seek(prev.seek+prev.bytes-1);return in.read()==10;
+        }
     }
     JSONArray toc(int start){
         JSONArray out=new JSONArray();require(start>=0&&start<chapters.size(),"目录位置无效");

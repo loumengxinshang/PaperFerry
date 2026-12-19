@@ -188,6 +188,14 @@ public class ImportTest {
                 assertTrue(web.getSettings().getBlockNetworkLoads());
                 assertFalse(web.getSettings().getAllowFileAccess());
                 assertFalse(web.getSettings().getDomStorageEnabled());
+                int flag=WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON;
+                assertTrue((reader.get().getWindow().getAttributes().flags&flag)!=0);
+                assertTrue(reader.get().dispatchKeyEvent(new KeyEvent(KeyEvent.ACTION_DOWN,KeyEvent.KEYCODE_VOLUME_DOWN)));
+                assertTrue(reader.get().dispatchKeyEvent(new KeyEvent(KeyEvent.ACTION_UP,KeyEvent.KEYCODE_VOLUME_DOWN)));
+                reader.pause();
+                assertEquals(0,reader.get().getWindow().getAttributes().flags&flag);
+                reader.resume();
+                assertTrue((reader.get().getWindow().getAttributes().flags&flag)!=0);
             }
             assertTrue(find(s.content,"打开小说文件").performClick());
             Intent picker=shadowOf(activity).getNextStartedActivityForResult().intent;

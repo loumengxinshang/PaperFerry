@@ -1,4 +1,4 @@
-# 从源码构建 2.0.1
+# 从源码构建 2.0.2
 
 工程使用 JDK 21、Gradle 8.9、Android Gradle Plugin 8.7.3、Android SDK 35 和 Build Tools 34.0.0。设置 JAVA_HOME、ANDROID_HOME，并将 JDK 的 bin 目录加入 PATH。首次使用 Wrapper 需要获取 Gradle 和构建依赖。离线时要事先备齐这些依赖，运行模拟测试还需要 Robolectric 对应的 Android 运行库。
 
@@ -20,7 +20,7 @@
 ```powershell
 .\scripts\build.ps1 -Check -Offline -VerifyUpgrade -GradlePath $gradle -TestHome $tools
 .\scripts\verify_release.ps1
-Get-FileHash -Algorithm SHA256 .\dist\PaperFerry-v2.0.1.apk
+Get-FileHash -Algorithm SHA256 .\dist\PaperFerry-v2.0.2.apk
 ```
 
 只有显式指定维护者选项才在脚本中选择历史本地调试签名身份。Release 保持不可调试。脚本检查包名、版本、权限、证书、签名方案和对齐，并输出 SHA-256。没有原签名身份请用通用构建。签名验证不包括连接设备或覆盖安装。
@@ -32,11 +32,11 @@ Get-FileHash -Algorithm SHA256 .\dist\PaperFerry-v2.0.1.apk
 在[对应版本的发布页](https://github.com/loumengxinshang/PaperFerry/releases)下载 APK 和 `SHA256SUMS.txt`，放在同一目录。用 PowerShell 计算 APK 的 SHA-256，并与清单里**同名文件**的记录比对。
 
 ```powershell
-Get-FileHash -Algorithm SHA256 .\PaperFerry-v2.0.1.apk
+Get-FileHash -Algorithm SHA256 .\PaperFerry-v2.0.2.apk
 Get-Content -LiteralPath .\SHA256SUMS.txt
 ```
 
-有 Android SDK 的用户还可运行 `apksigner verify --verbose --print-certs PaperFerry-v2.0.1.apk`。正式包的应用 ID 为 `lab.ns2.browser`，原签名证书的 SHA-256 为 `31304bd2ca1d8220c02157b2ec09d6219eeba5eedc7aaeb83a03ffad4f648a89`。签名或文件校验不符时，请保留现有应用与数据，重新核对下载来源。
+有 Android SDK 的用户还可运行 `apksigner verify --verbose --print-certs PaperFerry-v2.0.2.apk`。正式包的应用 ID 为 `lab.ns2.browser`，原签名证书的 SHA-256 为 `31304bd2ca1d8220c02157b2ec09d6219eeba5eedc7aaeb83a03ffad4f648a89`。签名或文件校验不符时，请保留现有应用与数据，重新核对下载来源。
 
 ## 准备发布文件
 

@@ -82,11 +82,11 @@ function engine(cfg,dispatch,observe,map){
         if(!cfg.repeat)return;
         Object.keys(groups).forEach(function(n){
             var g=groups[n];
-            if(!g.next||!g.used||t<g.next||!(/^(left|right|prev|next)$/.test(g.action)||cfg.vertical&&/^(up|down)$/.test(g.action)))return;
+            if(!g.next||!g.used||t<g.next||!(/^(left|right|prev|next)$/.test(g.action)||(cfg.vertical||cfg.novelMenu)&&/^(up|down)$/.test(g.action)))return;
             // A missing keyup must not run forever. Gamepad state is sampled every tick.
             if(g.src.charAt(0)==='k'&&!g.seen[cfg.keys[n].pad]&&t-g.pulse>Math.max(850,cfg.delay+100)){g.next=0;return;}
             var duration=t-g.start;
-            g.next=t+(cfg.vertical&&/^(up|down)$/.test(g.action)?60:cfg.accelerate?
+            g.next=t+(cfg.novelSpeed!==undefined?(cfg.novelMenu?125:[400,225,115][cfg.novelSpeed]):cfg.vertical&&/^(up|down)$/.test(g.action)?60:cfg.accelerate?
                 Math.max(150,cfg.interval*(duration>=3000?.375:duration>=1500?.625:1)):cfg.interval);
             emit(g,'repeat',t,g.src);
         });
@@ -95,7 +95,10 @@ function engine(cfg,dispatch,observe,map){
     function reset(next){held={};groups={};if(next)cfg=next;}
     return {edge:edge,tick:tick,stop:stop,reset:reset,configure:function(next){stop();cfg=next;}};
 }
-function form(t){return t&&(/^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName)||t.isContentEditable);}
+function form(t){
+    if(t&&t.type==='range'&&t.closest&&t.closest('#pn'))return false;
+    return t&&(/^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName)||t.isContentEditable);
+}
 function fingerprint(g){
     var s=[navigator.userAgent,navigator.platform,screen.width,screen.height,
         g?g.id:'keyboard',g?g.mapping:'',g?g.buttons.length:0,g?g.axes.length:0].join('|'),h=0;

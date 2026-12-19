@@ -6,6 +6,8 @@ import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
 import android.webkit.*;
+import android.view.*;
+import android.os.BatteryManager;
 import android.widget.Toast;
 import java.io.*;
 import java.util.concurrent.*;
@@ -20,9 +22,48 @@ public final class NovelActivity extends Activity {
     private final ExecutorService queue=Executors.newSingleThreadExecutor();
     private final Handler ui=new Handler(Looper.getMainLooper());
     private PhoneStore store;
-    private Fiction.Session session;
+    private volatile Fiction.Session session;
     private String volume;
     private volatile boolean disposed;
+    private boolean immersive=true,awake=true,keys=true,paused,menu;
+    private int brightness;
+    private long lastVolumeKey;
+    private void display(){
+        if(disposed||web==null)return;
+        Window win=getWindow();
+        if(android.os.Build.VERSION.SDK_INT>=30){
+            WindowInsetsController c=win.getInsetsController();
+            if(c!=null){
+                c.setSystemBarsBehavior(WindowInsetsController.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE);
+                if(immersive)c.hide(WindowInsets.Type.systemBars());else c.show(WindowInsets.Type.systemBars());
+            }
+        }else win.getDecorView().setSystemUiVisibility(immersive?
+                View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY|View.SYSTEM_UI_FLAG_FULLSCREEN|View.SYSTEM_UI_FLAG_HIDE_NAVIGATION|
+                View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION|View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN|View.SYSTEM_UI_FLAG_LAYOUT_STABLE:0);
+        if(awake&&!paused)win.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+        else win.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+        WindowManager.LayoutParams lp=win.getAttributes();
+        float target=brightness==0||paused?WindowManager.LayoutParams.BRIGHTNESS_OVERRIDE_NONE:brightness/100f;
+        if(lp.screenBrightness!=target){lp.screenBrightness=target;win.setAttributes(lp);}
+        web.requestApplyInsets();
+    }
+    @Override public void onWindowFocusChanged(boolean focus){
+        super.onWindowFocusChanged(focus);
+        if(focus)display();
+    }
+    @Override public boolean dispatchKeyEvent(KeyEvent e){
+        int code=e.getKeyCode();
+        if(!disposed&&web!=null&&!paused&&keys&&!menu&&
+                (code==KeyEvent.KEYCODE_VOLUME_UP||code==KeyEvent.KEYCODE_VOLUME_DOWN)){
+            if(e.getAction()==KeyEvent.ACTION_DOWN&&(e.getRepeatCount()==0||e.getEventTime()-lastVolumeKey>=240)){
+                lastVolumeKey=e.getEventTime();
+                String action=code==KeyEvent.KEYCODE_VOLUME_DOWN?"next":"prev";
+                web.evaluateJavascript("window.PaperNovel && PaperNovel.key('"+action+"',false,'volume')",null);
+            }
+            return true;
+        }
+        return super.dispatchKeyEvent(e);
+    }
     private String asset(String file)throws IOException{
         try(InputStream in=getAssets().open(file);ByteArrayOutputStream bytes=new ByteArrayOutputStream()){
             Novel.copy(in,bytes,512*1024);return bytes.toString("UTF-8");
@@ -51,11 +92,16 @@ public final class NovelActivity extends Activity {
             if(android.os.Build.VERSION.SDK_INT>=30){
                 getWindow().setDecorFitsSystemWindows(false);
                 web.setOnApplyWindowInsetsListener((v,insets)->{
-                    android.graphics.Insets i=insets.getInsets(android.view.WindowInsets.Type.systemBars()|
-                        android.view.WindowInsets.Type.displayCutout());
-                    v.setPadding(i.left,i.top,i.right,i.bottom);return insets;
+                    int mask=WindowInsets.Type.displayCutout()|(immersive?0:WindowInsets.Type.systemBars());
+                    android.graphics.Insets i=insets.getInsets(mask);
+                    ViewGroup.MarginLayoutParams lp=(ViewGroup.MarginLayoutParams)v.getLayoutParams();
+                    if(lp.leftMargin!=i.left||lp.topMargin!=i.top||lp.rightMargin!=i.right||lp.bottomMargin!=i.bottom){
+                        lp.setMargins(i.left,i.top,i.right,i.bottom);v.setLayoutParams(lp);
+                    }
+                    return WindowInsets.CONSUMED;
                 });
             }
+            display();
             boolean begin=state==null&&getIntent().getBooleanExtra("begin",false);
             String html="<!doctype html><html lang='zh-CN'><head><meta charset='utf-8'>"+
                 "<meta name='viewport' content='width=device-width,initial-scale=1,maximum-scale=1'>"+
@@ -81,6 +127,24 @@ public final class NovelActivity extends Activity {
                 ui.post(()->{if(!disposed)web.evaluateJavascript("PaperNovel.reply("+callback+","+json+")",null);});
             });}catch(RejectedExecutionException stopped){/* Destroyed while returning to the shelf. */}
         }
+        @JavascriptInterface public void displayOptions(boolean full,boolean on,boolean volumeKeys,int level,boolean hasMenu){
+            ui.post(()->{
+                if(disposed)return;
+                menu=hasMenu;
+                if(immersive==full&&awake==on&&keys==volumeKeys&&brightness==level)return;
+                immersive=full;awake=on;keys=volumeKeys;brightness=Math.max(0,Math.min(100,level));display();
+            });
+        }
+        @JavascriptInterface public int battery(){
+            BatteryManager b=getSystemService(BatteryManager.class);
+            return b==null?-1:b.getIntProperty(BatteryManager.BATTERY_PROPERTY_CAPACITY);
+        }
+        @JavascriptInterface public void push(){
+            ui.post(()->{
+                if(disposed||paused||session==null||!volume.equals(session.shown.optString("vol")))return;
+                Services.push(new Ui(NovelActivity.this),session.shown);
+            });
+        }
         @JavascriptInterface public void exit(){ui.post(()->{if(!disposed)finish();});}
     }
     @Override public void onBackPressed(){
@@ -90,11 +154,12 @@ public final class NovelActivity extends Activity {
         });
     }
     @Override protected void onPause(){
+        paused=true;display();
         if(web!=null){web.evaluateJavascript("window.PaperNovel && PaperNovel.pause()",null);web.onPause();}
         queue.execute(()->{if(session!=null)session.pause();});super.onPause();
     }
     @Override protected void onResume(){
-        super.onResume();
+        super.onResume();paused=false;display();
         if(web!=null){web.onResume();web.evaluateJavascript("window.PaperNovel && PaperNovel.resume()",null);}
     }
     @Override protected void onDestroy(){
