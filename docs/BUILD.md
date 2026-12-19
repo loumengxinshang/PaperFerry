@@ -1,8 +1,8 @@
 # 从源码构建 2.0.7
 
-[下载已发布的 2.0.4](https://github.com/loumengxinshang/PaperFerry/releases/tag/v2.0.4) · [校验安装包](#校验安装包) · [更新记录](../CHANGELOG.md)
+[下载 2.0.7](https://github.com/loumengxinshang/PaperFerry/releases/tag/v2.0.7) · [校验安装包](#校验安装包) · [更新记录](../CHANGELOG.md)
 
-复建 2.0.7 本地测试版时使用随包源码或对应提交。应用 ID 为 `lab.ns2.browser`，版本名为 `2.0.7`，本次肩键修订的版本码为 `28`。最低 Android 8.0（API 26），目标 API 35。
+复建 2.0.7 时请使用标签 `v2.0.7` 对应的源码。应用 ID 为 `lab.ns2.browser`，版本名为 `2.0.7`，版本码为 `28`。最低 Android 8.0（API 26），目标 API 35。
 
 工程使用 JDK 21、Gradle 8.9、Android Gradle Plugin 8.7.3、Android SDK 35 和 Build Tools 34.0.0。设置 JAVA_HOME、ANDROID_HOME，并将 JDK 的 bin 目录加入 PATH。首次使用 Wrapper 需要获取 Gradle 和构建依赖。离线时要事先备齐这些依赖，运行模拟测试还需要 Robolectric 对应的 Android 运行库。
 
@@ -40,7 +40,7 @@ Get-FileHash -Algorithm SHA256 .\PaperFerry-v2.0.7.apk
 Get-Content -LiteralPath .\SHA256SUMS.txt
 ```
 
-2.0.7 本地测试版使用构建目录中的同名 APK 校验文件。每次构建都要核对相应清单。
+2.0.7 正式版 APK 的 SHA-256 为 `d465253a7b3ca77ce05f8f799787329ab3e0b20b6d7a08b1d6bed2c8faabbf09`。
 
 有 Android SDK 的用户还可运行 `apksigner verify --verbose --print-certs PaperFerry-v2.0.7.apk`。正式包的应用 ID 为 `lab.ns2.browser`，原签名证书的 SHA-256 为 `31304bd2ca1d8220c02157b2ec09d6219eeba5eedc7aaeb83a03ffad4f648a89`。签名或文件校验不符时，请保留现有应用与数据，重新核对下载来源。
 

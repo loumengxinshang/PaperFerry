@@ -6,7 +6,7 @@
 
 **手机装书，Switch 2 接着读。**
 
-[**下载 Android 版 v2.0.4**](https://github.com/loumengxinshang/PaperFerry/releases/download/v2.0.4/PaperFerry-v2.0.4.apk)　·　[使用指南](docs/使用指南.md)　·　[更新记录](CHANGELOG.md)　·　[English](README.en.md)
+[**下载 Android 版 v2.0.7**](https://github.com/loumengxinshang/PaperFerry/releases/download/v2.0.7/PaperFerry-v2.0.7.apk)　·　[使用指南](docs/使用指南.md)　·　[更新记录](CHANGELOG.md)　·　[English](README.en.md)
 
 </div>
 
@@ -56,7 +56,7 @@
 
 ### 3. 保存、重连，进入书架
 
-点 **「保存」→「连接到此网络」**。出现登录提示后点 **「OK」**。在「漫画」里选作品和卷册，或进「小说」选书。小说中用 **↑ / ↓** 打开目录或工具栏。公开版 2.0.4 默认用 **L / R** 翻屏。2.0.7 测试版默认用 **ZL / ZR** 翻屏，用 **L** 减小字号、**R** 增大字号，肩键可改。
+点 **「保存」→「连接到此网络」**。出现登录提示后点 **「OK」**。在「漫画」里选作品和卷册，或进「小说」选书。小说中用 **↑ / ↓** 打开目录或工具栏。默认用 **ZL / ZR** 翻屏，用 **L** 减小字号、**R** 增大字号，肩键可改。
 
 **约 20 分钟后窗口关闭？** 热点和手机服务都别关，重新连接热点并打开登录窗口。同一次服务内，距上次确认进度不足 30 分钟且会话与进度匹配时，可自动回到上次的位置。没自动打开就点「继续阅读」。窗口提醒无法延长系统时限。[没有登录提示或显示「无法使用该功能」](docs/使用指南.md#连接排查)
 

@@ -6,7 +6,7 @@
 
 **Keep your books on your phone. Pick up where you left off on Switch 2.**
 
-[**Download v2.0.4 for Android**](https://github.com/loumengxinshang/PaperFerry/releases/download/v2.0.4/PaperFerry-v2.0.4.apk) · [User guide in Chinese](docs/使用指南.md) · [Changelog](CHANGELOG.md) · [中文](README.md)
+[**Download v2.0.7 for Android**](https://github.com/loumengxinshang/PaperFerry/releases/download/v2.0.7/PaperFerry-v2.0.7.apk) · [User guide in Chinese](docs/使用指南.md) · [Changelog](CHANGELOG.md) · [中文](README.md)
 
 </div>
 
@@ -56,7 +56,7 @@ If you see 网页 8080 and 代理 8888, enter **8888**. The pictures use 你的�
 
 ### 3. Save and reconnect
 
-Choose **Save → Connect to This Network** and confirm the sign-in prompt. Pick a title and volume under 漫画 (Comics) or a book under 小说 (Novels). In novels, press **↑** for contents or **↓** for the toolbar. The public 2.0.4 release uses **L / R** to turn pages. The 2.0.7 test build defaults to **ZL / ZR** for page turns and **L** to decrease text size and **R** to increase it. You can remap the shoulder buttons.
+Choose **Save → Connect to This Network** and confirm the sign-in prompt. Pick a title and volume under 漫画 (Comics) or a book under 小说 (Novels). In novels, press **↑** for contents or **↓** for the toolbar. By default, **ZL / ZR** turn pages, **L** decreases text size, and **R** increases it. You can remap the shoulder buttons.
 
 **Window closed after about 20 minutes?** Leave the hotspot and service on. Reconnect and reopen the sign-in window. Within 30 minutes of the last confirmed position, a matching session and unchanged progress can take you back to your place. Otherwise tap 继续阅读 (Continue reading). The optional reminder cannot extend the system time limit. [Connection help in Chinese](docs/使用指南.md#连接排查)
 
