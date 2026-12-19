@@ -13,7 +13,7 @@ body:
     attributes:
       label: 纸渡版本
       description: 在手机「设置」中查看。升级后才出现的问题，可同时写明旧版本。
-      placeholder: "例如 1.5.1 升级到 1.5.2"
+      placeholder: "例如 1.5.2 升级到 2.0.4"
     validations:
       required: true
   - type: dropdown
@@ -22,9 +22,12 @@ body:
       label: 问题出现在哪里？
       options:
         - 手机导入或书库
-        - 手机阅读
+        - 手机漫画阅读
+        - 手机小说阅读（TXT / EPUB）
         - 热点连接或登录窗口
-        - Switch 2 阅读或手柄操作
+        - Switch 2 漫画阅读
+        - Switch 2 小说阅读（TXT / EPUB）
+        - 手柄或触摸操作
         - 双端同步或续读
         - 安装、升级或备份
         - 其他
@@ -51,5 +54,5 @@ body:
     id: context
     attributes:
       label: 其他线索（可选）
-      description: 可填写系统版本、文件格式、阅读模式或是否锁屏。请勿填写设备标识和网络地址。
-      placeholder: "例如 Android 15，PDF，上下连读，手机已锁屏"
+      description: 可填写系统版本、文件格式、阅读模式或是否锁屏。小说问题可注明单栏或双栏、翻页方式及是否跨章。请勿填写设备标识和网络地址。
+      placeholder: "例如 EPUB，双栏，覆盖翻页，从下一章翻回上一章"

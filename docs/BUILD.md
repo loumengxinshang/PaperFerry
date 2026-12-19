@@ -1,5 +1,9 @@
 # 从源码构建 2.0.4
 
+[下载已签名 APK](https://github.com/loumengxinshang/PaperFerry/releases/tag/v2.0.4) · [校验安装包](#校验安装包) · [更新记录](../CHANGELOG.md)
+
+复建正式版时选择标签 `v2.0.4` 的源码。应用 ID 为 `lab.ns2.browser`，版本名为 `2.0.4`，版本码为 `24`。最低 Android 8.0（API 26），目标 API 35。
+
 工程使用 JDK 21、Gradle 8.9、Android Gradle Plugin 8.7.3、Android SDK 35 和 Build Tools 34.0.0。设置 JAVA_HOME、ANDROID_HOME，并将 JDK 的 bin 目录加入 PATH。首次使用 Wrapper 需要获取 Gradle 和构建依赖。离线时要事先备齐这些依赖，运行模拟测试还需要 Robolectric 对应的 Android 运行库。
 
 ## 通用构建
@@ -11,7 +15,7 @@
 .\gradlew.bat :app:lintRelease :app:smokeJvm
 ```
 
-第一条命令生成 `app/build/outputs/apk/release/app-release-unsigned.apk`。第二条运行静态检查和 Robolectric 测试，包含手机导入与自动分组。其他系统可使用 `./gradlew`。也可用 `.\scripts\build.ps1 -Check` 一次完成。首次测试所需库准备好后可加 `-Offline`。没有提供私钥。签名不同的构建无法直接覆盖现有发行包，建议在隔离环境测试。
+第一条命令生成 `app/build/outputs/apk/release/app-release-unsigned.apk`。第二条运行静态检查和 Robolectric 测试，覆盖手机导入与自动分组、漫画、TXT 和 EPUB 解析、小说进度、书签与备份等。浏览器和真机测试需单独执行。其他系统可使用 `./gradlew`。也可用 `.\scripts\build.ps1 -Check` 一次完成。首次测试所需库准备好后可加 `-Offline`。没有提供私钥。签名不同的构建无法直接覆盖现有发行包，建议在隔离环境测试。
 
 ## 维护者复核
 
@@ -36,6 +40,8 @@ Get-FileHash -Algorithm SHA256 .\PaperFerry-v2.0.4.apk
 Get-Content -LiteralPath .\SHA256SUMS.txt
 ```
 
+2.0.4 正式版 APK 的 SHA-256 应为 `550ae3de9418a42a85a91abe5d6c715aa83a0b75783668e4c16bfe7a60a1182a`。
+
 有 Android SDK 的用户还可运行 `apksigner verify --verbose --print-certs PaperFerry-v2.0.4.apk`。正式包的应用 ID 为 `lab.ns2.browser`，原签名证书的 SHA-256 为 `31304bd2ca1d8220c02157b2ec09d6219eeba5eedc7aaeb83a03ffad4f648a89`。签名或文件校验不符时，请保留现有应用与数据，重新核对下载来源。
 
 ## 准备发布文件
@@ -48,4 +54,4 @@ Get-Content -LiteralPath .\SHA256SUMS.txt
 
 脚本读取 `app/build.gradle` 的版本名，调用已有签名和权限检查，验证 APK 的本地校验文件，再把已签名 APK 和 `SHA256SUMS.txt` 放入 `dist/github-v版本号/`。目录已存在时会停止。脚本只在本地准备文件，不创建标签或上传。
 
-从下一版起，每个正式版本使用独立的 `v主版本.次版本.修订号` 标签。手动附件只选该目录中的两份文件。源码使用 GitHub 按标签生成的 ZIP 或 tar.gz，复核版本时以标签指向的提交为准。1.5.2 及更早的发布保留原来的附件和校验文件。
+从 2.0.4 起，每个正式版本使用独立的 `v主版本.次版本.修订号` 标签。手动附件只选该目录中的两份文件。源码使用 GitHub 按标签生成的 ZIP 或 tar.gz，复核版本时以标签指向的提交为准。1.5.2 及更早的发布保留原来的附件和校验文件。

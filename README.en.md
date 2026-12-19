@@ -4,23 +4,28 @@
 
 # PaperFerry · 纸渡
 
-**Keep comics on your phone. Pick up where you left off on Switch 2.**
+**Keep your books on your phone. Pick up where you left off on Switch 2.**
 
-[**Download v1.5.2 for Android**](https://github.com/loumengxinshang/PaperFerry/releases/download/v1.5.2/PaperFerry-v1.5.2.apk) · [User guide in Chinese](docs/使用指南.md) · [Changelog](CHANGELOG.md) · [中文](README.md)
+[**Download v2.0.4 for Android**](https://github.com/loumengxinshang/PaperFerry/releases/download/v2.0.4/PaperFerry-v2.0.4.apk) · [User guide in Chinese](docs/使用指南.md) · [Changelog](CHANGELOG.md) · [中文](README.md)
 
 </div>
 
-Read your own comics on Android or share them with a Nintendo Switch 2 over your phone’s hotspot. Install the app on the phone only. No console modifications, PC or internet connection are needed for everyday reading. The interface is primarily in Chinese.
+Read your own **comics and novels** on Android, then pick up on a Nintendo Switch 2 over your phone’s hotspot. Only the phone needs the app. Everyday reading requires no console modifications, PC or internet connection. The interface is primarily in Chinese.
 
-![PaperFerry’s web shelf with sample comics in a desktop browser](docs/images/shelf.png)
+<p align="center">
+  <img src="docs/images/shelf.png" width="49%" alt="PaperFerry shelf with Continue, Comics, Novels and Favorites tabs">
+  <img src="docs/images/novel-spread.png" width="49%" alt="Two-column novel layout on a wide screen">
+  <br><sub>Comics shelf and novel reader shown in a desktop browser with sample books</sub>
+</p>
 
-The local 2.0.4 test build supports [TXT and EPUB reading](docs/使用指南.md#小说阅读) under 书库 → 小说, with immersive reading on Android and a two-column layout with controller navigation on NS2. The public download above remains at 1.5.2.
+## Add books on your phone
 
-## Import your comics
+Install the APK on Android 8.0 or later. Tap **＋** in the top right of 我的书房 (Home) and choose a folder. PaperFerry sorts comics and novels automatically, even in a mixed folder. For phone-only reading, leave the service off.
 
-Install the APK on Android 8.0 or later. Tap **＋** in the top right of 我的书房 (Home) and choose your comics folder. PaperFerry groups your books automatically. Select a title and a volume to read.
+- **Comics** · Open a PDF or a folder of JPEG, PNG or WebP images. Select a title and volume. Tap the center to switch between single pages, spreads and vertical scrolling, or rotate the page. [Comic controls](docs/使用指南.md#常用操作)
+- **Novels** · Open a TXT file or a DRM-free, reflowable EPUB from 书库 → 小说 → 打开小说文件 (Library → Novels → Open file). Browse chapters, bookmark passages and adjust text size and spacing. The default layout switches from two columns to one on narrow screens. [Novel controls](docs/使用指南.md#小说阅读)
 
-Bring your own PDFs, folders of JPEG, PNG or WebP images, or long strips. Only use files you have permission to read. For phone-only reading, leave the service off.
+Each device remembers its own layout. Choose 继续阅读 (Continue reading) to resume at your saved comic page or passage. Only use files you have permission to read.
 
 ## Connect a Switch 2 in three steps
 
@@ -51,15 +56,17 @@ If you see 网页 8080 and 代理 8888, enter **8888**. The pictures use 你的�
 
 ### 3. Save and reconnect
 
-Choose **Save → Connect to This Network** and confirm the sign-in prompt. Pick a book and volume. Tap the center of the page to open 视图 (View) for scrolling, double pages and rotation. Use touch, a controller or the phone remote.
+Choose **Save → Connect to This Network** and confirm the sign-in prompt. Pick a title and volume under 漫画 (Comics) or a book under 小说 (Novels). In a novel, use **L / R** to turn pages, **ZL / ZR** to change chapters, **↑** for contents and **↓** for the toolbar.
 
-**Window closed after about 20 minutes?** Leave the hotspot and service on. Reconnect and reopen the sign-in window. Within 30 minutes of the last confirmed position, a matching session and unchanged progress can take you back to your page. Otherwise tap 继续阅读 (Continue reading). The optional reminder cannot extend the system time limit. [Connection help in Chinese](docs/使用指南.md#连接排查)
+**Window closed after about 20 minutes?** Leave the hotspot and service on. Reconnect and reopen the sign-in window. Within 30 minutes of the last confirmed position, a matching session and unchanged progress can take you back to your place. Otherwise tap 继续阅读 (Continue reading). The optional reminder cannot extend the system time limit. [Connection help in Chinese](docs/使用指南.md#连接排查)
 
 The shelf uses local HTTP without encryption. Use a trusted private hotspot. When finished, stop the service and restore the original proxy settings.
 
 ## Updates and feedback
 
-Before upgrading, export progress, bookmarks and settings under 设置 → 数据与备份. Stop the service and install over your existing copy. [Downloads and checksums](https://github.com/loumengxinshang/PaperFerry/releases/latest) · [Report a problem](https://github.com/loumengxinshang/PaperFerry/issues/new?template=bug_report.yml) · [Request a feature](https://github.com/loumengxinshang/PaperFerry/issues/new?template=feature_request.yml)
+Before upgrading, export progress, bookmarks and settings under 设置 → 数据与备份. Stop the service and install over your existing copy. Restart the service and reconnect the console. For a comics-only folder, open 设置 → 书库管理 (Settings → Library management) and choose 同时导入小说 (Include novels).
+
+[Downloads and checksums](https://github.com/loumengxinshang/PaperFerry/releases/latest) · [Report a problem](https://github.com/loumengxinshang/PaperFerry/issues/new?template=bug_report.yml) · [Request a feature](https://github.com/loumengxinshang/PaperFerry/issues/new?template=feature_request.yml)
 
 [Build instructions](docs/BUILD.md) · [Security and privacy](SECURITY.md) · [Third-party notices](THIRD_PARTY_NOTICES.md)
 

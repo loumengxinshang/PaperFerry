@@ -27,6 +27,6 @@ Let stories reach another screen.
 
 ## 阅读场景
 
-纸渡支持 Android 本机阅读和 Nintendo Switch 2 热点阅读，重点为 PDF、图片漫画和条漫。TXT 目前仅建索引。
+纸渡支持在 Android 手机上读漫画和小说，也可以通过手机热点在 Nintendo Switch 2 上接着读。漫画支持 PDF、图片目录和条漫，小说支持 TXT 和无加密的可重排 EPUB。换到另一块屏幕时，沿用已保存的阅读位置，各自保留排版设置。
 
 [返回首页](../../README.md) · [使用指南](../使用指南.md)

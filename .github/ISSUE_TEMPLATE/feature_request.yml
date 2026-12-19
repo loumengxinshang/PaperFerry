@@ -22,7 +22,7 @@ body:
     id: use-case
     attributes:
       label: 在什么情况下需要这个功能？
-      description: 说说现在怎样操作，哪一步不方便。
+      description: 请说明是在读漫画、读小说、整理书库还是连接主机。现在怎样操作，哪一步不方便？
     validations:
       required: true
   - type: textarea
