@@ -28,7 +28,9 @@ final class CoverLoader {
             color=Color.rgb(r/36,g/36,b/36);
         }
     }
+    static final long TIMEOUT_MS=12000;
     private static final class Job {
+        final long started=android.os.SystemClock.uptimeMillis();
         final Set<Listener> listeners=new HashSet<>();
         Future<?> work;
     }
@@ -91,7 +93,11 @@ final class CoverLoader {
     static String key(Catalog.Volume v,int page,int edge){
         return v.id+":"+v.stamp+":"+page+":"+edge;
     }
-    Picture get(String key){return images.get(key);}
+    Picture get(String key){
+        Picture p=images.get(key);
+        if(p!=null&&p.bitmap.isRecycled()){images.remove(key);return null;}
+        return p;
+    }
     Runnable request(Catalog.Volume volume,int page,int edge,Listener listener){
         String key=key(volume,page,edge);
         Job job=pending.get(key);
@@ -102,10 +108,16 @@ final class CoverLoader {
             task.work=store.covers.submit(()->{
                 long at=System.nanoTime();
                 File file=disk==null?null:new File(disk,Catalog.key(key)+".png");
-                Picture picture=file==null?null:fromDisk(file);
-                boolean cached=picture!=null;
-                if(!cached)try{picture=new Picture(decoder.load(volume,page,edge));}
-                catch(Exception unavailable){store.log.failure("coverError",unavailable);}
+                Picture picture=null;boolean cached=false;
+                try{
+                    if(file!=null)picture=fromDisk(file);
+                    cached=picture!=null;
+                    if(!cached)picture=new Picture(decoder.load(volume,page,edge));
+                }catch(OutOfMemoryError pressure){
+                    // Release cache references on the UI thread before a bounded retry.
+                    store.main.post(this::clear);
+                    store.log.failure("coverMemoryPressure",pressure);
+                }catch(Exception unavailable){store.log.failure("coverError",unavailable);}
                 store.log.phone("cache",cached?"coverDiskHit":"coverDecode","ms",(System.nanoTime()-at)/1000000,"ok",picture!=null,"edge",edge);
                 Picture result=picture;
                 store.main.post(()->{
@@ -125,8 +137,12 @@ final class CoverLoader {
         Job task=job;
         return ()->{
             task.listeners.remove(listener);
-            if(task.listeners.isEmpty()&&pending.get(key)==task&&store.covers.remove((Runnable)task.work)){
-                pending.remove(key);task.work.cancel(false);
+            if(!task.listeners.isEmpty()||pending.get(key)!=task)return;
+            // Keep a short running decode for a quick return. A timed-out job
+            // must not capture every subsequent retry for this cover.
+            boolean expired=android.os.SystemClock.uptimeMillis()-task.started>=TIMEOUT_MS;
+            if(store.covers.remove((Runnable)task.work)||expired||task.work.isDone()){
+                pending.remove(key);task.work.cancel(expired);
             }
         };
     }

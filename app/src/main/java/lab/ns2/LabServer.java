@@ -13,7 +13,7 @@ import static lab.ns2.Records.obj;
 /** One exchange per socket. HTTP/1.x subset shared with the desktop harness. */
 final class LabServer implements Closeable {
     interface Assets { InputStream open(String path)throws IOException; long size(String path)throws IOException; }
-    static final String VERSION="1.5.1+18";
+    static final String VERSION="1.5.2";
     static final String POLICY="Cache-Control: no-store, no-cache, must-revalidate, max-age=0\r\n"+
         "Pragma: no-cache\r\nExpires: Thu, 01 Jan 1970 00:00:00 GMT\r\n";
     final String session=UUID.randomUUID().toString().substring(0,12);
@@ -217,7 +217,8 @@ final class LabServer implements Closeable {
             }
         }
         boolean bandHit;
-        String operation="";
+        String operation="",reasonCode="";
+        Bad conflict(String reason){reasonCode=reason;return new Bad(409);}
         void logWeb(){
             Portal p=portal;if(p!=null)p.landing(this);
             Diagnostics log=db.log;
@@ -225,7 +226,8 @@ final class LabServer implements Closeable {
             boolean failed=status>=400||!problem.isEmpty()||status==0;
             if(quietPoll&&!failed&&!log.verbose)return;
             String route=path.equals("/leaf")?"image":path.equals("/api/shelf")?"api":"resource";
-            log.phone(failed?"errors":"network",route,"status",status,"op",operation,
+            if(path.equals("/api/ping"))route=s.getInetAddress().isLoopbackAddress()?"localCheck":"ping";
+            log.phone(failed?"errors":"network",route,"status",status,"op",operation,"reason",reasonCode,
                 "trace",Diagnostics.trace(query.getOrDefault("op","")),"bytes",sent,"hit",bandHit,
                 "ms",(System.nanoTime()-nano)/1000000,"render",renderDuration);
         }
@@ -300,12 +302,12 @@ final class LabServer implements Closeable {
         }
         boolean quietPoll;
         void leaf()throws Exception{
-            if(hub==null||!session.equals(query.get("sid")))throw new Bad(409);
+            if(hub==null||!session.equals(query.get("sid")))throw conflict("imageSession");
             String v=query.getOrDefault("v","");
             if(!v.matches("[a-f0-9]{32}"))throw new Bad(400);
             final Catalog.Volume volume=hub.library.index.volumes.get(v);
             if(volume==null||!volume.available()||volume.edition.book.novel||!hub.library.enabled(volume.edition.book.id))throw new Bad(404);
-            if(!volume.stamp.equals(query.getOrDefault("stamp",volume.stamp)))throw new Bad(409);
+            if(!volume.stamp.equals(query.getOrDefault("stamp",volume.stamp)))throw conflict("volumeChanged");
             int page=option("p","[1-9][0-9]{0,5}"),edge=option("edge","[1-9][0-9]{1,3}");
             int from=query.containsKey("from")?option("from","[0-9]{1,7}"):0;
             int to=query.containsKey("to")?option("to","[0-9]{1,7}"):1000000;
@@ -329,7 +331,7 @@ final class LabServer implements Closeable {
                 boolean band=pageImage&&query.containsKey("from")&&!op.startsWith("hd")&&!op.startsWith("lens");
                 byte[] bytes=band?hub.bands.take(volume,spec):null;
                 boolean hit=bytes!=null;bandHit=hit;
-                if(!hit)bytes=hub.library.engine.jpeg(volume,spec);
+                if(!hit)bytes=band?hub.bands.render(volume,spec):hub.library.engine.jpeg(volume,spec);
                 renderDuration=(System.nanoTime()-before)/1000000;
                 if(band&&!hit)hub.bands.record(renderDuration);
                 if(pageImage)rendered=new RenderSample(id,renderAt,System.currentTimeMillis(),renderDuration);
@@ -419,7 +421,7 @@ final class LabServer implements Closeable {
         }
         void post()throws Exception{
             if(!path.equals("/api/shelf"))throw new Bad(404);
-            if(!session.equals(h("x-lab")))throw new Bad(409);
+            if(!session.equals(h("x-lab")))throw conflict(h("x-lab").isEmpty()?"missingSession":"staleSession");
             if(!h("content-length").matches("[0-9]{1,9}"))throw new Bad(411);
             int len=Integer.parseInt(h("content-length"));if(len>65536)throw new Bad(413);
             byte[] b=new byte[len];in.readFully(b);
@@ -438,15 +440,17 @@ final class LabServer implements Closeable {
             if(depth!=0||quoted)throw new Bad(400);
             JSONObject data=new JSONObject(body);
             if(path.equals("/api/shelf")){
-                if(hub==null)throw new Bad(409);
+                if(hub==null)throw conflict("hubUnavailable");
                 String op=data.optString("op");
                 if(op.matches("join|poll|diagnostic|ack|time|viewport|leave|home|plan|applyView|dimensions|recover|display|view|mark|favorite|edition|prefs"))operation=op;
                 quietPoll=op.equals("poll");
                 if(data.optString("op").equals("join")&&data.optLong("run")>requests.get())throw new Bad(400);
                 try{json(hub.request(ip,data));}
                 catch(ReaderHub.Expired e){
+                    reasonCode="clientExpired";
                     text(409,"application/json; charset=utf-8",obj("error",e.getMessage(),"expired",true).toString());
                 }catch(IllegalArgumentException e){
+                    reasonCode="rejectedOperation";
                     text(409,"application/json; charset=utf-8",obj("error",e.getMessage()).toString());
                 }catch(Exception e){
                     String reason=e instanceof SecurityException?"无法读取，请在手机重新授权或检查加密":

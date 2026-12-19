@@ -6,57 +6,81 @@
 
 **Let stories reach another screen.**
 
-[Download v1.5.1 for Android](https://github.com/loumengxinshang/PaperFerry/releases/download/v1.5.1/PaperFerry-v1.5.1.apk) · [Release notes and checksums](https://github.com/loumengxinshang/PaperFerry/releases/tag/v1.5.1) · [中文](README.md)
+[**Download v1.5.2 for Android**](https://github.com/loumengxinshang/PaperFerry/releases/download/v1.5.2/PaperFerry-v1.5.2.apk) · [Release notes and checksums](https://github.com/loumengxinshang/PaperFerry/releases/tag/v1.5.2) · [中文](README.md)
 
 </div>
 
-A local-first, cross-device reader. Keep your library on an Android phone and read there or on a Nintendo Switch 2 connected to your personal hotspot. Reading works without a PC, internet access or a cloud account. The app interface is primarily in Chinese.
+Keep your comics on an Android phone and read them there or on a Nintendo Switch 2 over your phone’s hotspot. Install PaperFerry on the phone only. Reading works without a PC, internet connection or console modification. The app interface is primarily in Chinese.
 
-![Web shelf in a desktop browser with synthetic titles](docs/images/shelf.png)
+![PaperFerry’s web shelf in a desktop browser with sample titles](docs/images/shelf.png)
 
-## Get started
+## Import your comics
 
-Install the APK on an Android 8.0+ phone. Tap **＋** in 我的书房 and choose a folder. PaperFerry groups your books automatically. Tap a book to read on your phone with sharing turned off.
+Install [PaperFerry-v1.5.2.apk](https://github.com/loumengxinshang/PaperFerry/releases/download/v1.5.2/PaperFerry-v1.5.2.apk) on Android 8.0 or later. Tap **＋** in the top right of 我的书房 (Home) and choose your comics folder. PaperFerry groups the books automatically. Select a title and volume to start reading. Phone-only reading needs no service.
 
-> **Known issue** — Home screen covers may still disappear when you switch back from another app. Try tapping 书库 (Library) in the bottom bar, then return to 我的书房 (Home). Keep your app data intact.
+Bring your own PDFs or folders of JPEG, PNG or WebP images, including long strips. Only use files you have permission to read.
 
-## Connect a Nintendo Switch 2
+## Read on Nintendo Switch 2
 
-**On your phone**, turn on a password-protected hotspot and connect your Switch 2 to it. In PaperFerry, tap **服务 → 一键启动阅读服务**. Keep that screen open.
+### 1. Find the hotspot gateway on your phone
 
-**On your Switch 2**, edit the settings for that hotspot.
+1. In PaperFerry, tap **服务 (Service) → 热点网关 (Hotspot gateway)**. Note which addresses appear, then close the list.
+2. Turn on a password-protected hotspot. Open 热点网关 again and **select the address that appeared when you turned on the hotspot**.
+3. Tap **一键启动阅读服务 (Start reading service)**. Keep this screen open for the address and port.
 
-| Setting | Value |
-|---|---|
+If your hotspot was already on or several addresses appeared, connect the Switch 2 to it and check the network details. Select the address matching the console’s **IPv4 gateway**. Interface names vary by phone.
+
+### 2. Set the proxy on the console
+
+In Internet Settings, connect to the phone’s hotspot. Select it again, open **Change Settings** and scroll to **Proxy Settings**.
+
+| Switch 2 setting | Value |
+| --- | --- |
 | IPv4 address | Automatic |
 | DNS | Automatic |
 | Proxy server | **On** |
-| Server | The **IP address to the left of `→ /shelf`** on your phone’s 服务 screen (the hotspot gateway) |
-| Port | The number after **Proxy** (代理) on the same screen. The default is **`8888`** |
-| Proxy authentication | Off |
+| Server | The **IP address to the left of `→ /shelf`** on the phone’s 服务 screen. Enter only the digits and dots. |
+| Port | The number after **代理 (Proxy)** on the same screen. The default is **`8888`**. |
+| Auto-authentication | Off |
 
-For example, if your phone shows `192.168.43.1 → /shelf` and `Web 8080 · Proxy 8888`, enter **`192.168.43.1`** for Server and **`8888`** for Port. Use the address shown on your phone.
+If the phone shows `网页 8080` and `代理 8888`, enter **8888**. The pictures use 你的网关 as a placeholder for your own gateway address.
 
-Save and reconnect. Open the sign-in prompt when it appears to reach your shelf. When done, stop the service on your phone and restore the previous proxy settings.
+<p align="center">
+  <img src="docs/images/hotspot-gateway.jpg" alt="Compare addresses before and after turning on the hotspot and select the new one" width="280">
+  <img src="docs/images/switch-proxy.jpg" alt="Copy the gateway to Server and the proxy port to Port. Keep authentication off." width="375">
+</p>
 
-**“This feature is not available” immediately after opening the sign-in window?** Connect the console to a working internet connection without the PaperFerry proxy. Open Nintendo eShop, wait for the store to load, then exit. Return to the phone hotspot, restore the proxy address and port, and reconnect. This helped in a reported case. Regular reading does not require eShop. For other connection problems, see 服务 → 连接指南与常见问题 on your phone.
+### 3. Save and reconnect
 
-**Privacy.** The local HTTP shelf has no separate password or encryption. Other clients that can reach it may read your books or change progress and preferences. Share only a dedicated folder. Do not run the service on public networks.
+Select **Save → Connect to This Network**. Confirm the sign-in prompt to open your shelf, then choose a book and volume. The phone’s service screen shows the connection stage.
 
-## Current scope
+- Tap the center of the page and choose 视图 → 上下连读 → 完成 for continuous scrolling. Use touch, a stick or the directional buttons. You can also select double pages or rotate the view by 90°.
+- When you finish, stop the phone service and restore the original proxy settings. Use a trusted private hotspot. The shelf uses local HTTP without a separate password or encryption. Other devices on the network may access your library. See [security and privacy](SECURITY.md).
 
-The current release is **v1.5.1 (build 18)**. Before upgrading, export your settings and progress, stop the service and install the update over the existing app. If a sequel appeared as an edition of the original, pull down in 书库 to refresh the library.
+### If the sign-in window closes
 
-PaperFerry reads PDFs and folders of JPEG, PNG or WebP images, including long strips. It supports touch, controllers, rotation, phone remote controls and progress sync. Page buffers are temporary. The phone retains the index, preferences, bookmarks and reading progress. TXT indexing is available. Novel reading, EPUB support and additional devices are future directions.
+The console may close the window after about **20 minutes**, even while you turn pages. Leave the hotspot and service on, reconnect to the network and reopen the sign-in window. If the phone matches the same session and unchanged progress within 30 minutes of the last confirmed position, it can take you back to the page. Otherwise tap 继续阅读 (Continue reading).
 
-In continuous reading on Switch 2, 100% fits the available width and you can zoom out to 50%. Settings → 缓存 lists and releases idle images in the current page. System caches are outside the scope of this control. Following a position on another screen no longer writes a new progress revision. The phone retries temporary cover failures and reuses covers when you change preferences.
+Under 设置 → 连接与排查 → 窗口时间提醒, you can enable an estimated reminder one, two or three minutes in advance. It is off by default and cannot extend the time limit.
 
-Build 18 keeps thumbnails in the phone’s private cache. The phone renders upcoming strips. Switch 2 keeps adjacent strips in temporary memory during reading, with up to eight strips and a 16 MiB pixel budget including one pending request. Select 释放预读缓冲 to release them. Disable prefetch for both devices under 设置 → NS2 显示与阅读 on the phone.
+<details>
+<summary>No prompt or “This feature is not available” on opening</summary>
 
-Basic diagnostic logging is enabled by default. The console sends current events to the phone without a local record or retry queue. The phone retains up to seven days or 20 MiB. In 设置 → 日志导出 you can turn logging off, enable detailed measurements, mark a problem, clear the journal or export a local ZIP. Review the archive before sharing it. No internet upload is performed.
+- If there is no sign-in prompt, tap 服务 → 运行自检 on the phone. Verify the proxy is running and check the gateway and proxy port.
+- If the feature is unavailable immediately, try connecting the console to the internet without the PaperFerry proxy. Open Nintendo eShop, wait for it to load and exit. Return to the phone hotspot, restore the proxy and reconnect. This helped in a reported case. Everyday reading does not require eShop.
 
-Reading statistics live on the phone. Under 设置 → 阅读统计 you can add time or correct a daily total by book and device. Overlapping automatic sessions count once toward the combined total. Progress backups include timing records. The console displays a read-only summary.
+See 服务 → 连接指南与常见问题 in the app or the [troubleshooting guide in Chinese](docs/书库使用指南.md#连接排查).
 
-This build was tested with Android simulation and desktop browsers. Physical-device upgrades, sign-in and touch behavior on the console still need verification. System software determines sign-in availability and window lifetime.
+</details>
 
-An independent project with no affiliation with Nintendo. Bring your own reading material. No books or content services are bundled. The source is publicly viewable and downloadable. No open-source license has been selected. See [third-party notices](THIRD_PARTY_NOTICES.md).
+## What changed in v1.5.2
+
+- Home redraws visible covers when you return to the app. The original device still needs testing. If a cover stays blank, try switching to 书库 (Library) and back to 我的书房.
+- Continuous scrolling adapts prefetch to direction, speed and image decoding time. The console uses temporary memory. 设置 → 缓存 shows hit rates, waits and peak usage.
+- Automatic resume can restore zoom and the position within a page. The update also improves progress conflict handling and time tracking.
+
+**Upgrading** — Export progress, bookmarks and settings under 设置 → 数据与备份, stop the service and install the APK over the existing app. No uninstall or reimport is needed.
+
+[Build instructions](docs/BUILD.md) · [Test report](docs/测试报告.md) · [Third-party notices](THIRD_PARTY_NOTICES.md)
+
+PaperFerry is independent of Nintendo. The source is publicly available for inspection and download. No open-source license has been selected.

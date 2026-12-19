@@ -104,6 +104,77 @@ public class Reader151Test {
         db.heartbeat("phone","phone",book,false,0,start+32100);
         assertEquals(32,new Library(db.root,db.engine).time.summary("",day).total);
     }
+    @Test public void idleCutoffAndEditsKeepTheOtherDeviceAccurate()throws Exception{
+        ReadingTime t=new ReadingTime();
+        java.time.LocalDate day=java.time.LocalDate.now().minusDays(2);
+        long start=at(day,100);
+        t.beat("s","ns",book,start,true,299000);
+        t.beat("s","ns",book,start+3000,true,302000);
+        assertFalse(t.tracking("s"));
+        assertEquals(1,t.summary(book,day).total);
+        t.beat("s","ns",book,start+8000,true,0);
+        ReadingTime changed=ReadingTime.parse(t.export());
+        changed.edit(book,"phone",day,60);t.applyEdit(changed);
+        assertTrue(t.tracking("s"));
+        t.beat("s","ns",book,start+11000,false,0);
+        assertEquals(64,t.summary(book,day).total);
+    }
+    private JSONObject landed(ReaderHub hub,int run)throws Exception{
+        hub.arrival("check"+run,"local");
+        hub.landing("check"+run,"page-"+run,"local","synthetic-agent");
+        return hub.request("local",obj("op","join","run",run,"shape","pad|1280|720|1|zh"));
+    }
+    @Test public void reentryUsesNewestConfirmedViewWithoutWritingProgress()throws Exception{
+        db.settings("ns","",obj("layout",4,"rotation",1,"windowNotice",2),false);
+        db.aheadMode=0;
+        try(ReaderHub hub=new ReaderHub(db)){
+            String id=landed(hub,1).getString("id");
+            hub.request("local",obj("id",id,"op","plan","vol",vol.id,"seq",1,"page",50));
+            JSONObject anchor=obj("seq",1,"serial",10,"top",49,"page",50,"zoom",.8,"x",0,"y",.87,"rotation",1);
+            JSONObject saved=hub.request("local",obj("id",id,"op","display","seq",1,"order",1,"page",50,"anchor",anchor));
+            assertTrue(saved.getBoolean("saved"));
+            long rev=db.revision(book);
+            hub.request("local",obj("id",id,"op","viewport","anchor",anchor.put("serial",11).put("y",.92)));
+            hub.request("local",obj("id",id,"op","viewport","anchor",anchor.put("serial",12).put("page",51).put("y",.2)));
+            hub.request("local",obj("id",id,"op","leave","anchor",anchor.put("serial",9).put("page",50)));
+            JSONObject next=landed(hub,2),point=next.getJSONObject("resume").getJSONObject("anchor");
+            assertEquals(.92,point.getDouble("y"),.00001);assertEquals(.8,point.getDouble("zoom"),.00001);
+            assertEquals(49,point.getInt("top"));assertEquals(1,point.getInt("rotation"));
+            assertEquals(rev,db.revision(book));
+            id=next.getString("id");
+            hub.request("local",obj("id",id,"op","plan","vol",vol.id,"seq",1,"page",50));
+            hub.request("local",obj("id",id,"op","display","seq",1,"order",1,"page",50,"follow",true));
+            hub.request("local",obj("id",id,"op","home","seq",2));
+            hub.request("local",obj("id",id,"op","leave"));
+            assertFalse(landed(hub,3).has("resume"));
+            assertEquals(rev,db.revision(book));
+        }
+    }
+    @Test public void sharedForegroundAndBackgroundBandEncodeOnce()throws Exception{
+        java.util.concurrent.CountDownLatch first=new java.util.concurrent.CountDownLatch(1);
+        java.util.concurrent.CountDownLatch release=new java.util.concurrent.CountDownLatch(1);
+        AtomicInteger calls=new AtomicInteger();
+        Library library=new Library(db.root,new Engine(){
+            public Document open(Volume v)throws Exception{return db.engine.open(v);}
+            public byte[] jpeg(Volume v,Render spec)throws Exception{
+                calls.incrementAndGet();first.countDown();
+                if(!release.await(3,java.util.concurrent.TimeUnit.SECONDS))throw new IOException("timeout");
+                return new byte[8];
+            }
+        });
+        try(PhoneBands bands=new PhoneBands(library,new java.util.concurrent.Semaphore(2))){
+            Render r=new Render(1,640,library.prefs("ns",book),0,.2,1,.4);
+            java.util.concurrent.FutureTask<byte[]> a=new java.util.concurrent.FutureTask<>(()->bands.render(vol,r));
+            java.util.concurrent.FutureTask<byte[]> b=new java.util.concurrent.FutureTask<>(()->bands.render(vol,r));
+            new Thread(a).start();
+            assertTrue(first.await(2,java.util.concurrent.TimeUnit.SECONDS));
+            Thread waiter=new Thread(b);waiter.start();
+            long until=System.nanoTime()+1000000000L;
+            while(waiter.getState()!=Thread.State.WAITING&&System.nanoTime()<until)Thread.yield();
+            release.countDown();
+            assertSame(a.get(),b.get());assertEquals(1,calls.get());
+        }finally{release.countDown();}
+    }
     @Test public void phonePreparesBothDirectionsAndDropsOnExit()throws Exception {
         AtomicInteger count=new AtomicInteger();
         Library library=new Library(db.root,new Engine(){
@@ -241,7 +312,17 @@ public class Reader151Test {
                 shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(300));
                 ImportTest.await(()->a.getDrawable()!=null&&b.getDrawable()!=null);
                 assertEquals(2,reads.get());
+                AtomicInteger paints=new AtomicInteger();
+                android.graphics.Canvas canvas=new android.graphics.Canvas(){
+                    @Override public void drawRoundRect(android.graphics.RectF area,float rx,float ry,android.graphics.Paint paint){
+                        assertTrue(area.width()>0&&area.height()>0);
+                        assertTrue(paint.getShader() instanceof android.graphics.BitmapShader);
+                        assertEquals(255,paint.getAlpha());
+                        paints.incrementAndGet();
+                    }
+                };
                 for(int turn=0;turn<50;turn++){
+                    a.setAlpha(0);b.setAlpha(0);
                     org.robolectric.util.ReflectionHelpers.setField(info,"mWindowVisibility",android.view.View.GONE);
                     row.dispatchWindowVisibilityChanged(android.view.View.GONE);
                     a.check();b.check();
@@ -251,6 +332,9 @@ public class Reader151Test {
                     shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(32));
                     assertNotNull(a.getDrawable());assertNotNull(b.getDrawable());
                     assertEquals(1f,a.getAlpha(),0);assertEquals(1f,b.getAlpha(),0);
+                    assertFalse(a.getClipToOutline());
+                    a.draw(canvas);b.draw(canvas);
+                    assertEquals((turn+1)*2,paints.get());
                 }
                 assertEquals(2,reads.get());
                 a.release();a.check();ImportTest.await(()->a.getDrawable()!=null);assertEquals(3,reads.get());
@@ -260,6 +344,56 @@ public class Reader151Test {
                 a.release();a.check();ImportTest.await(()->a.getDrawable()!=null);
                 assertEquals(4,reads.get());
             }finally{store.library=before;}
+        }
+    }
+
+    @Test @GraphicsMode(GraphicsMode.Mode.NATIVE)
+    @Config(qualifiers="w400dp-h900dp-mdpi")
+    public void homeCoverPixelsSurviveForegroundAndMemoryPressure()throws Exception{
+        show(new ReaderSession(db,"phone"),1,31,-1);
+        try(org.robolectric.android.controller.ActivityController<MainActivity> c=Robolectric.buildActivity(MainActivity.class).setup()){
+            MainActivity activity=c.get();
+            Studio ui=activity.studio;
+            ImportTest.await(()->ui.ready&&!ui.loading);
+            Library original=ui.store.library;
+            try{
+                ui.lib=db;ui.store.library=db;ui.seen=db.phoneGeneration;
+                ui.books.clear();ui.books.add(db.view(true).getJSONArray("books").getJSONObject(0));
+                ui.tab("home");c.visible().windowFocusChanged(true);
+                shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(350));
+                Object info=org.robolectric.util.ReflectionHelpers.getField(ui.content,"mAttachInfo");
+                org.robolectric.util.ReflectionHelpers.setField(info,"mWindowVisibility",android.view.View.VISIBLE);
+                ui.root.dispatchWindowVisibilityChanged(android.view.View.VISIBLE);
+                shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(60));
+                Ui.Art art=ui.findArt(ui.content,vol.id);
+                Ui.Art recent=ui.findArt(ui.rails.get("最近阅读"),vol.id);
+                assertNotNull("home hero",art);assertNotNull("recent rail",recent);
+                assertNotSame(art,recent);art.cancelRequest();recent.cancelRequest();
+                Bitmap photo=Bitmap.createBitmap(32,48,Bitmap.Config.ARGB_8888);
+                photo.eraseColor(0xff1b6991);
+                CoverLoader.Picture picture=new CoverLoader.Picture(photo);
+                art.showPicture(picture);recent.showPicture(picture);
+                Bitmap output=Bitmap.createBitmap(ui.root.getWidth(),ui.root.getHeight(),Bitmap.Config.ARGB_8888);
+                android.graphics.Canvas canvas=new android.graphics.Canvas(output);
+                for(int i=0;i<12;i++){
+                    c.windowFocusChanged(false).pause().stop();
+                    activity.onTrimMemory(i==0?20:40);
+                    art.setAlpha(0);recent.setAlpha(0);
+                    c.restart().start().resume().visible().windowFocusChanged(true);
+                    org.robolectric.util.ReflectionHelpers.setField(info,"mWindowVisibility",android.view.View.VISIBLE);
+                    ui.root.dispatchWindowVisibilityChanged(android.view.View.VISIBLE);
+                    shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(80));
+                    assertSame(art,ui.findArt(ui.content,vol.id));
+                    int[] xy=new int[2],origin=new int[2];
+                    ui.root.getLocationInWindow(origin);
+                    output.eraseColor(0);ui.root.draw(canvas);
+                    for(Ui.Art cover:Arrays.asList(art,recent)){
+                        cover.getLocationInWindow(xy);
+                        assertEquals("Rendered cover on home after resume "+i,0xff1b6991,
+                            output.getPixel(xy[0]-origin[0]+cover.getWidth()/2,xy[1]-origin[1]+cover.getHeight()/2));
+                    }
+                }
+            }finally{ui.store.library=original;}
         }
     }
 

@@ -19,7 +19,7 @@ final class Services extends Ui {
     final Studio host;
     final MainActivity main;
     final SharedPreferences options;
-    TextView summary,details,live,remoteState,caption,receipt,toggle,remoteSelect,health,protection,traffic;
+    TextView summary,details,stages,live,remoteState,caption,receipt,toggle,remoteSelect,health,protection,traffic;
     Switch compactPower;
     ReaderHub.Command command;
     String target="",addressNote="";
@@ -31,7 +31,7 @@ final class Services extends Ui {
         super(studio.main);host=studio;main=studio.main;options=main.prefs;
     }
     void clear(){
-        theme();summary=details=live=remoteState=caption=receipt=toggle=remoteSelect=health=null;
+        theme();summary=details=stages=live=remoteState=caption=receipt=toggle=remoteSelect=health=null;
         protection=traffic=null;compactPower=null;
         seek=null;buttons.clear();dragging=false;
     }
@@ -140,6 +140,7 @@ final class Services extends Ui {
         space(top,0,7);toggle=action(top,"启动阅读服务",true,this::power);
         space(top,0,9);pair(top,"重新启动",this::restart,"遥控 NS2",()->host.go("remote"));
         details=note(top,"");
+        stages=note(top,"");
         LinearLayout connection=tile(host.content);
         setting(connection,"连接指南与常见问题","热点与认证",()->host.go("guide"));
         setting(connection,"个人热点","系统设置",this::hotspot);
@@ -293,6 +294,21 @@ final class Services extends Ui {
                         ip.isEmpty()?"":"\n"+ip+(proxy==null?"":" → "+proxy.config.path),
                         on?"\n"+LabService.state+" · "+LabService.portalState:"",
                         addressNote.isEmpty()?"":"\n"+addressNote));
+                stages.setVisibility(running?View.VISIBLE:View.GONE);
+                if(running){
+                    boolean connected=!clients.isEmpty();
+                    boolean reading=false;
+                    for(ReaderHub.Client client:clients)if(client.reader.frame.has("vol")&&
+                            (client.scene.equals("read")||client.scene.equals("menu")))reading=true;
+                    String stage=reading?"阅读页已连接":connected?"已进入书架":
+                        proxy==null||!proxy.listening()?"认证代理未启动":
+                        proxy.landings.get()>0?"已响应书架请求，等待主机连接":
+                        proxy.responses.get()>0?"已发送认证响应，等待访问书架":
+                        proxy.checks.get()>0?"已收到网络检测，等待发送响应":"等待主机网络检测";
+                    String detail=proxy==null?"":a.getString(R.string.connection_counts,
+                            proxy.checks.get(),proxy.responses.get(),proxy.landings.get());
+                    stages.setText(a.getString(R.string.connection_progress,stage,detail));
+                }
                 caption.setText(a.getString(R.string.sessions,clients.size(),
                         hub!=null&&!hub.lastReading.isEmpty()?"\n最近阅读 "+hub.lastReading+" · "+time(hub.lastReadTime):"",
                         "",web!=null&&!web.error.isEmpty()?"\n最近异常 "+web.error:"",

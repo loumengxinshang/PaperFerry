@@ -252,6 +252,7 @@ public final class LabService extends Service {
             attemptAt=0;failures=0;lastFault="";
 
         }catch(Exception failure){
+            records(this).log.failure("proxyStartFailed",failure);
             portalState=Portal.diagnosis(failure);
             fault("认证代理",plan.proxy,failure);
         }

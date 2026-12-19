@@ -409,6 +409,7 @@ function status(){
     if(x>-mx+.5)pan|=8;
     return {scene:S.reading?(S.panel?'menu':'read'):S.scene,panel:S.panel,zoom:Math.round(R.zoom*100),
         viewport:R.strip&&!S.panel?R.strip.viewport():null,diagnose:!!S.diagnose,
+        anchor:S.reading&&!S.panel?S.readingAnchor():null,
         inactive:Math.max(0,now()-S.lastInput),pan:pan,busy:S.busy||!!R.saving||!!R.temporary||S.rebinding,dialog:!!S.modal};
 }
 function ack(cmd,result,reason){

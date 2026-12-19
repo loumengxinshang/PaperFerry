@@ -39,7 +39,10 @@ public final class ReaderActivity extends Activity {
     }
     @Override public void onWindowFocusChanged(boolean focus){
         super.onWindowFocusChanged(focus);
-        if(reader!=null){if(!focus)reader.interrupt();else reader.window();}
+        if(reader!=null){
+            if(!focus)reader.interrupt();else reader.window();
+            reader.timePulse(focus);
+        }
     }
     @Override public void onSaveInstanceState(Bundle b){
         if(reader!=null)reader.saveState(b);super.onSaveInstanceState(b);

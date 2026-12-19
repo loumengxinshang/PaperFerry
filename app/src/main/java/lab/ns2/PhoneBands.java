@@ -47,6 +47,20 @@ final class PhoneBands implements AutoCloseable {
         if(image!=null){hits++;bytes-=image.length;}
         return image;
     }
+    // Foreground and speculative requests for the same JPEG share a render.
+    private final ConcurrentMap<String,FutureTask<byte[]>> encoding=new ConcurrentHashMap<>();
+    byte[] render(Catalog.Volume v,Render spec)throws Exception{
+        String id=key(v,spec);
+        FutureTask<byte[]> job=new FutureTask<>(()->library.engine.jpeg(v,spec));
+        FutureTask<byte[]> other=encoding.putIfAbsent(id,job);
+        try{
+            if(other!=null)return other.get();
+            job.run();return job.get();
+        }catch(ExecutionException failure){
+            if(failure.getCause() instanceof Exception)throw (Exception)failure.getCause();
+            throw failure;
+        }finally{if(other==null)encoding.remove(id,job);}
+    }
     synchronized void record(long ms){lastMs=ms;}
     synchronized JSONObject diagnostics(){
         return obj("hits",hits,"requests",requests,"render",lastMs,"bands",ready.size(),"kb",bytes/1024);
@@ -90,7 +104,7 @@ final class PhoneBands implements AutoCloseable {
                 }
                 if(!renders.tryAcquire())return;
                 byte[] data;
-                try{if(!current(w))return;data=library.engine.jpeg(w.volume,spec);}
+                try{if(!current(w))return;data=render(w.volume,spec);}
                 finally{renders.release();}
                 synchronized(this){
                     if(!current(w))break;
@@ -116,9 +130,11 @@ final class PhoneBands implements AutoCloseable {
             side(w,doc,p,dir<0?-1:1,front,a);
             side(w,doc,p,dir<0?1:-1,dir==0?2:1,b);
         }
-        for(int i=0;i<a.size()||i<b.size();i++){
+        int lead=dir==0?0:Math.min(h.optBoolean("fast")?4:2,a.size());
+        out.addAll(a.subList(0,lead));
+        for(int i=lead,k=0;i<a.size()||k<b.size();i++,k++){
             if(i<a.size())out.add(a.get(i));
-            if(i<b.size())out.add(b.get(i));
+            if(k<b.size())out.add(b.get(k));
         }
         return out;
     }

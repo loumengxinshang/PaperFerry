@@ -324,6 +324,9 @@ function open(request){
     function receive(plan){
         if(op!==R.batch)return;
         op.plan=plan;op.stats.planMs=now()-op.start;
+        var saved=request.anchor;
+        if(saved&&request.why==='reentry'&&plan.prefs&&saved.rotation===plan.prefs.rotation&&
+            saved.strip===!!plan.strip&&saved.continuous===!!plan.continuous)op.anchor=saved;
         if(plan.boundary){
             clearTimeout(op.timer);stopHint(op);S.busy=false;R.batch=null;
             boundary(plan.boundary,request.repeat,request.command);return;
@@ -344,6 +347,13 @@ function open(request){
                     strip.target=S.clamp(strip.points[anchor]+(R.strip.top-R.strip.points[anchor])*strip.heights[anchor]/R.strip.heights[anchor],0,strip.max());
                     strip.targetX=S.clamp(R.strip.panX,-Math.abs(strip.targetX),Math.abs(strip.targetX));
                 }
+            }
+            if(op.anchor){
+                var savedView=op.anchor,idx=savedView.top-1;
+                strip.targetZoom=strip.zoom=clamp(savedView.zoom,strip.continuous?.5:1,4);
+                strip.reflow(strip.zoom);
+                strip.targetX=strip.panLimit(strip.zoom)*savedView.x;
+                strip.top=strip.target=clamp(strip.points[idx]+strip.heights[idx]*clamp(savedView.y,0,1),0,strip.max());
             }
             if(request.trial){
                 var snapshot=request.trial,loc=snapshot.line;
@@ -461,6 +471,7 @@ function finish(op,node){
             if(R.strip)R.strip.destroy();
             R.strip=op.strip||null;R.current=op.plan;R.batch=null;clearTimeout(op.timer);stopHint(op);
             if(prior&&prior.book===op.plan.book)R.current.base=prior.base;
+            else R.ignored=0;
             if(!matches(R.returnPoint,R.current))R.returnPoint=null;
             R.unsent=!op.req.refresh||!!R.unsent;
             R.current.screen=op.req.refresh&&prior&&prior.vol===op.plan.vol&&prior.page===op.plan.page?prior.screen:op.plan.seq;
@@ -471,7 +482,9 @@ function finish(op,node){
             S.arrange(op.plan.prefs);
             if(old)surface.replaceChild(node,old);else surface.appendChild(node);
             if(R.strip){R.strip.update();R.strip.previousTop=R.strip.top;}
-            else if(op.req.trial){
+            else if(op.anchor){
+                R.zoom=op.anchor.zoom;transform(false,op.anchor);
+            }else if(op.req.trial){
                 var saved=op.req.trial;
                 R.zoom=Math.max(1,saved.zoom);R.x=saved.x;R.y=saved.y;
                 transform(!!saved.line,op.req.restore?null:saved.rel);
@@ -493,7 +506,7 @@ function finish(op,node){
                 op.stats.paintOpportunityMs=now()-op.start;
                 S.touchReport.phase(op,'显示 '+R.current.page+' · 等待确认');
                 commit(op,op.req.refresh,op.req.accept);
-                if(R.strip)R.strip.queueWarm(30);
+                if(R.strip)R.strip.queueWarm(0);
             });
         });
     },wait);
@@ -506,12 +519,28 @@ function number(){
     badge.textContent=(p.pages.length>1?p.pages[0].page+'–'+p.pages[1].page:p.page)+' / '+p.total;
     if(mode===1)numberTimer=setTimeout(function(){badge.style.opacity='0';},1650);
 }
+// Only committed views are eligible. This is the visible anchor, never the
+// requested movement target. The phone validates document, sequence and page.
+var anchorSerial=0;
+S.readingAnchor=function(){
+    var p=R.current,l=R.strip;
+    if(!p||R.batch||R.temporary||view||R.conflict||R.issue||S.blocked)return null;
+    var xy=relativePosition(),top=p.page;
+    if(l){
+        top=l.page(l.top);
+        xy.y=clamp((l.top-l.points[top-1])/l.heights[top-1],0,1);
+        xy.x=l.panLimit(l.zoom)?l.panX/l.panLimit(l.zoom):0;
+    }
+    return {serial:++anchorSerial,seq:p.seq,page:p.page,top:top,zoom:R.zoom,
+        rotation:p.prefs.rotation||0,x:xy.x,y:xy.y};
+};
 function commit(op,refresh,accept){
     if(!R.current)return;
     if(!refresh)R.unsent=true;
     if(S.rebinding||S.blocked)return;
     var p=R.current;
     var data={seq:p.seq,order:++R.order,page:p.page,y:p.y||0,end:p.end,refresh:!!refresh,trace:op&&op.trace||'position'};
+    data.anchor=S.readingAnchor();
     if(R.strip)data.viewport=R.strip.viewport();
     if(accept!==undefined)data.accept=accept;
     if(op&&/^(sync|reentry)$/.test(op.req.why))data.follow=true;
@@ -535,7 +564,7 @@ function transmit(task){
         S.touchReport.phase(op,out.conflict?'进度冲突':out.saved?'确认 '+out.frame.page:'已显示');
         var entry=S.volumes[out.frame.vol];
         if(R.current===task.point&&out.frame.seq===R.current.seq)R.current.screen=out.frame.screen;
-        if(out.saved&&entry){
+        if(out.saved&&entry&&out.rev>=(entry.book.rev||0)){
 
             if(R.current&&R.current.book===out.frame.book)R.current.base=out.rev;
             if(!R.queue&&R.current===task.point)R.unsent=false;
@@ -545,7 +574,15 @@ function transmit(task){
         }
         if(R.manualReceipt===task)R.manualReceipt=null;
         if(op&&op.req.command)S.ack(op.req.command,out.conflict?'failed':'shown',out.conflict?'进度冲突':'');
-        if(out.conflict)conflict(out);
+        if(out.conflict){
+            // Queued writes are based on the same stale revision. Keep the
+            // currently displayed frame for the user's explicit decision.
+            if(R.queue&&R.queue.point.book===out.frame.book){
+                if(R.queue.op&&R.queue.op.req.command)S.ack(R.queue.op.req.command,'failed','进度冲突');
+                R.queue=null;
+            }
+            conflict(out);
+        }
         done();
     },function(reason,code,expired){
         S.touchReport.phase(op,'确认失败');
@@ -770,6 +807,8 @@ function Ribbon(plan){
     this.continuous=!!plan.continuous;
     this.gapPx=0;this.originShift=0;
     this.reserve=[];this.direction=1;this.coolUntil=0;
+    this.rate=0;this.demandAt=0;this.latency=100;
+    this.stats={hits:0,misses:0,waits:0,longest:0,peak:0,samples:0,load:0,decode:0};
     this.budget=4*1024*1024; // RGBA pixels including the one speculative request.
     this.margin=this.continuous&&plan.prefs.crop===2?crop(null,plan.prefs):[0,0,0,0];
     // Keep geometry only. Outer margins are estimated from the first visible
@@ -882,30 +921,35 @@ Ribbon.prototype.windowBands=function(top,visible){
     var l=this,z=l.zoom,h=l.area.h/(l.area.w*z);
     if(top===undefined)top=l.top;
     var end=top+h;
-    var ahead=h*2,behind=h;
+    var active=now()-l.demandAt<450,fast=active&&l.rate>1;
+    var ahead=h*(active?clamp(2+l.rate*(.42+l.latency/500),2,4):2),behind=h;
     var after=l.visible(end,z,end+(l.direction>0?ahead:behind));
     var before=l.visible(Math.max(0,top-(l.direction>0?behind:ahead)),z,top).reverse();
     var front=l.direction>0?after:before,back=l.direction>0?before:after;
     function missing(t){return !S.find(visible||l.tiles,t.id);}
     front=front.filter(missing);back=back.filter(missing);
     // Give an immediate reversal a ready neighbour before filling the tail.
-    return front.slice(0,2).concat(back.slice(0,1),front.slice(2),back.slice(1)).slice(0,8);
+    var lead=fast?4:active?3:2;
+    return front.slice(0,lead).concat(back.slice(0,1),front.slice(lead),back.slice(1)).slice(0,8);
 };
 Ribbon.prototype.queueWarm=function(delay){
     var l=this;
     if(l.wake||!l.canWarm())return;
-    l.wake=setTimeout(function(){l.wake=null;l.warm();},delay===undefined?12:delay);
+    l.wake=setTimeout(function(){l.wake=null;l.warm();},delay===undefined?(now()-l.demandAt<450?0:12):delay);
 };
 Ribbon.prototype.warm=function(){
     var l=this,p=l.plan;
     if(!l.canWarm()||l.loading)return;
+    l.lastWarmCheck=now();
     var bands=l.windowBands(),used=0;
     l.reserve=l.reserve.filter(function(t){
         if(!S.find(bands,t.id)){S.release(t.img);return false;}
         used+=t.pixels;return true;
     });
     if(l.warming){
-        if(S.find(bands,l.warming.id))return;
+        var nearest=bands[0];
+        if(S.find(bands,l.warming.id)&&(!nearest||l.warming.id===nearest.id||
+            l.warming.dir===l.direction||l.buffered(nearest.id)))return;
         l.cancelWarm();
     }
     function drop(){
@@ -929,7 +973,7 @@ Ribbon.prototype.warm=function(){
     for(var i=0;i<bands.length;i++){
         var tile=bands[i];
         if(S.find(l.reserve,tile.id))continue;
-        var job={id:tile.id,pixels:0,ok:done,fail:drop};
+        var job={id:tile.id,dir:l.direction,pixels:0,ok:done,fail:drop};
         if(p.continuous&&!p.images&&!(p.ratios[tile.page-1]>0)){
             l.warming=job;
             job.abort=call('dimensions',{vol:p.vol,seq:p.seq,stamp:p.stamp,page:tile.page,total:p.total},measured,drop,6000);
@@ -950,6 +994,7 @@ Ribbon.prototype.warm=function(){
         if(used+job.pixels>l.budget)continue;
         if(l.reserve.length>=8)return;
         l.warming=job;
+        l.stats.peak=Math.max(l.stats.peak,4*(used+job.pixels));
         job.timer=setTimeout(drop,6500);
         job.trace='warm'+(++ticket);
         job.img=l.loadBand(tile,job.trace,{start:now()},function(img){job.ok(img);},function(k,m){job.fail(k,m);});
@@ -971,6 +1016,7 @@ Ribbon.prototype.snapshot=function(){
         size+=t.pixels;
         if(t.end<=line.top+1e-7)up++;else down++;
     });
+    line.stats.peak=Math.max(line.stats.peak,size*4);
     return {up:up,down:down,bytes:size*4,inflight:w&&w.img?1:0};
 };
 Ribbon.prototype.reportBuffer=function(){
@@ -985,7 +1031,13 @@ Ribbon.prototype.bandEdge=function(t){
 };
 Ribbon.prototype.loadBand=function(t,trace,row,ok,fail){
     var m=this.margin;
-    return imagePage(this.plan.vol,t.page,this.bandEdge(t),trace,t.from,t.to,ok,fail,row,
+    var line=this;
+    return imagePage(this.plan.vol,t.page,this.bandEdge(t),trace,t.from,t.to,function(img){
+        var load=Math.max(0,row.loadMs-row.requestMs),decode=Math.max(0,row.decodeMs-row.loadMs);
+        line.stats.samples++;line.stats.load+=load;line.stats.decode+=decode;
+        line.latency=.7*line.latency+.3*clamp(load+decode,1,2000);
+        ok(img);
+    },fail,row,
         this.continuous?m[0]:undefined,this.continuous?1-m[2]:undefined);
 };
 Ribbon.prototype.applySizes=function(out,z){
@@ -1112,7 +1164,9 @@ Ribbon.prototype.build=function(op,ready,error){
             });
         }
         tiles.forEach(function(t){
-            if(S.find(line.reserve,t.id))S.report('hit',{trace:t.img._trace},true);
+            if(S.find(line.reserve,t.id)){
+                line.stats.hits++;S.report('hit',{trace:t.img._trace},true);
+            }else if(line.tiles.length&&!S.find(line.tiles,t.id))line.stats.misses++;
             line.promote(t.id);
         });
         line.tiles.forEach(function(t){if(!S.find(tiles,t.id))line.park(t);});
@@ -1208,14 +1262,13 @@ Ribbon.prototype.viewport=function(){
     return {seq:this.plan.seq,first:first.page,last:last.page,top:first.from,bottom:last.to,
         edge:Math.ceil(this.area.w*Math.min(1,this.zoom)),span:this.area.h/(this.area.w*this.zoom),
         x1:Math.round(m[0]*1e6)/1e6,x2:Math.round((1-m[2])*1e6)/1e6,y1:m[1],y2:1-m[3],
-        dir:idle||now()<this.balancedUntil?0:(this.travelDir||1),
-        start:!this.lastMove,fast:!idle&&!!this.fast};
+        dir:now()-this.demandAt<450?this.direction:idle?0:(this.travelDir||1),
+        start:!this.lastMove,fast:!idle&&(this.fast||this.rate>1)};
 };
 Ribbon.prototype.reportMove=function(moved){
     var time=now(),line=this;
     if(moved&&this.top!==this.previousTop){
         var dir=this.top>this.previousTop?1:-1;
-        if(this.travelDir&&this.travelDir!==dir&&time-this.lastMove<650)this.balancedUntil=time+650;
         this.fast=!!this.lastMove&&Math.abs(this.top-this.previousTop)*this.area.w*this.zoom>Math.max(8,time-this.lastMove)*1.25;
         this.travelDir=dir;this.lastMove=time;
     }
@@ -1224,12 +1277,13 @@ Ribbon.prototype.reportMove=function(moved){
     this.notifyTimer=setTimeout(function(){
         line.notifyTimer=null;
         if(R.strip!==line||!line.live||!S.alive||!S.online||S.busy||S.panel||document.hidden||S.rebinding||line.loading)return;
-        var hint=line.viewport();if(hint)call('viewport',{viewport:hint},function(){},function(){},3500);
-    },135);
+        var hint=line.viewport();if(hint)call('viewport',{viewport:hint,anchor:S.readingAnchor()},function(){},function(){},3500);
+    },time-this.demandAt<450?70:135);
 };
 Ribbon.prototype.shown=function(moved,changed){
     var page=this.plan.page,end=this.plan.end;
-    this.update(this.continuous&&moved);this.reportMove(moved);this.queueWarm();
+    this.update(this.continuous&&moved);this.reportMove(moved);
+    if(!this.warming&&(!this.lastWarmCheck||now()-this.lastWarmCheck>90))this.queueWarm();
     if($('zoomValue'))$('zoomValue').textContent=Math.round(R.zoom*100)+'%';
     vision.changed(changed);
     if(this.continuous?page!==this.plan.page:moved||end!==this.plan.end||this.command)this.dirty=true;
@@ -1339,6 +1393,10 @@ Ribbon.prototype.move=function(y,cmd,direct){
     line.build(op,function(){
         clearTimeout(op.timer);stopHint(op);line.loading=null;
         op.stats={replaceMs:now()-op.start};
+        if(op.images.length&&op.stats.replaceMs>=34){
+            line.stats.waits++;line.stats.longest=Math.max(line.stats.longest,op.stats.replaceMs);
+        }
+        line.queueWarm(0);
         if(op.images.length||op.stats.replaceMs>16)S.report('wait',{trace:op.adopted||op.trace,ms:Math.round(op.stats.replaceMs),
             inputMs:Math.max(0,now()-(S.lastInput||op.start)),gap:line.gapPx});
         else S.report('frame',{trace:op.trace,ms:Math.round(op.stats.replaceMs),gap:line.gapPx},true);
@@ -1396,6 +1454,15 @@ Ribbon.prototype.scale=function(z,fx,fy){
 };
 Ribbon.prototype.pan=function(dx,dy,continuousInput){
     var l=this,t=now();
+    if(continuousInput&&dy&&l.targetZoom===l.zoom){
+        var dir=dy<0?1:-1,elapsed=t-l.demandAt,reversed=dir!==l.direction;
+        var velocity=1000*Math.abs(dy)/(l.area.h*clamp(elapsed,8,48));
+        l.rate=clamp(reversed||elapsed>300?velocity:l.rate*.72+velocity*.28,0,8);
+        l.demandAt=t;l.direction=dir;
+        if(reversed||elapsed>300){l.manualStop=false;l.queueWarm(0);}
+        if(reversed&&l.loading&&l.loading.z===l.zoom&&!l.relayout&&
+            (l.target-l.top)*dir<0){l.abort();l.target=l.top;}
+    }
     if(continuousInput&&S.logging){
         var source=continuousInput==='finger'?1:continuousInput==='axis'?2:3;
         if(!l.statAt||t-l.statAt>=750||source!==l.statSource){
@@ -1420,7 +1487,20 @@ Ribbon.prototype.pan=function(dx,dy,continuousInput){
     }
     var mx=l.panLimit(l.targetZoom);
     // Both controller sources already run on the frame clock.
-    var sampled=continuousInput&&l.continuous;
+    var sampled=!!continuousInput;
+    // Ease up only when the next band is still being decoded. Never queue
+    // unapplied controller deltas or advance into uncovered pixels.
+    if(sampled&&dy&&l.warming&&l.warming.dir===l.direction&&l.tiles.length&&!l.loading&&l.latency>90){
+        var first=l.tiles[0],last=l.tiles[l.tiles.length-1];
+        var remaining=(dy<0?last.end-l.top:l.top-first.start)*l.area.w*l.zoom-(dy<0?l.area.h:0);
+        if(remaining>Math.abs(dy)&&l.rate>0){
+            var leadPx=l.rate*l.area.h*Math.min(.48,l.latency/1000);
+            if(remaining<leadPx){
+                var ahead=l.windowBands()[0];
+                if(ahead&&ahead.id===l.warming.id)dy*=clamp(remaining/leadPx,.55,1);
+            }
+        }
+    }
     l.targetX=clamp((sampled?l.panX:l.targetX)+dx,-mx,mx);
     l.move((sampled?l.top:l.target)-dy/(S.w*l.targetZoom),null,!!continuousInput);
 };
@@ -1429,6 +1509,7 @@ Ribbon.prototype.brake=function(continuing){
     // A new touch may reuse an in-flight decode. Reversal cancels stale demand.
     if(continuing&&this.loading&&this.loading.finger)return;
     this.abort();this.target=this.top;this.targetX=this.panX;
+    this.rate=0;this.demandAt=0;
     this.saveNow();this.queueWarm(0);vision.schedule();
 };
 // Only a released finger can start this animation. No queued glide across a missing band.
@@ -1489,7 +1570,7 @@ function closePanel(){
     S.panel='';panel.hidden=shade.hidden=true;leaveFailed.hidden=!(R.issue||R.strip&&R.strip.problem);S.clear(panel);controls=[];number();S.covers();
     if(previous==='settings')S.preferences.closed();else if(S.preferences)S.preferences.display();
     if(previous==='crop'&&S.afterCrop){var back=S.afterCrop;S.afterCrop=null;setTimeout(back,0);}
-    if(previous&&R.current&&!S.rebinding){vision.schedule();if(R.strip)R.strip.queueWarm(30);}
+    if(previous&&R.current&&!S.rebinding){vision.schedule();if(R.strip)R.strip.queueWarm(0);}
 }
 function focus(index){
     if(!controls.length)return;

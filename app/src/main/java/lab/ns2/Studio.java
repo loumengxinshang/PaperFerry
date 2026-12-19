@@ -109,18 +109,31 @@ final class Studio extends Ui {
         if(ready&&seen!=lib.phoneGeneration)reload();
         recoverCovers();
     }
-    private final Runnable restoreArt=this::restoreVisible;
-    void restoreVisible(){if(ready&&live())checkArt(content,true);}
+    private final ViewTreeObserver.OnPreDrawListener restoreArt=new ViewTreeObserver.OnPreDrawListener(){
+        @Override public boolean onPreDraw(){
+            content.getViewTreeObserver().removeOnPreDrawListener(this);
+            if(ready&&live()&&content.isShown()&&content.getWindowVisibility()==View.VISIBLE){
+                store.log.detail("cache","coverRestore","width",content.getWidth(),"height",content.getHeight());
+                checkArt(content,true);
+            }
+            return true;
+        }
+    };
     void recoverCovers(){
         if(!ready||!live())return;
-        content.removeCallbacks(restoreArt);
-        content.postOnAnimation(restoreArt);
+        ViewTreeObserver tree=content.getViewTreeObserver();
+        tree.removeOnPreDrawListener(restoreArt);
+        tree.addOnPreDrawListener(restoreArt);
+        content.postInvalidateOnAnimation();
     }
     void checkArt(View node,boolean wake){
         if(node instanceof Art){
             Art cover=(Art)node;
-            if(wake)cover.wake();
-            else if(cover.getDrawable()==null)cover.check();
+            if(wake&&cover.visibleNow()){
+                cover.wake();
+                // Fill a missing image synchronously from memory before this frame.
+                if(!cover.hasPicture())cover.check();
+            }else if(!cover.hasPicture())cover.check();
         }else if(node instanceof ViewGroup){
             ViewGroup group=(ViewGroup)node;
             for(int i=0;i<group.getChildCount();i++)checkArt(group.getChildAt(i),wake);
@@ -963,6 +976,7 @@ final class Studio extends Ui {
             if(!phone&&key.equals("layout"))choices=new String[]{"自动","单页","双页","横屏单页","上下连读"};
             if(phone&&key.equals("layout"))choices=Arrays.copyOf(choices,4);
             if(!phone&&key.equals("theme"))choices=Arrays.copyOf(choices,2);
+            if(!phone&&key.equals("windowNotice"))note(box,"按打开书架约 20 分钟估算，每个窗口提醒一次，实际关闭时间由主机决定。");
             if(!phone&&key.equals("shoulders"))note(box,"仅在阅读时替换四个肩键，缩放和临时放大随另一组移动。沿用原键位可恢复校准时的分工。");
             if(!phone&&key.equals("fullscreen"))note(box,"整个 NS2 · 进入阅读时申请全屏，浏览器可能需要点按。");
             int value=current.optInt(key);

@@ -465,7 +465,7 @@ final class Library {
         ReadingTime next=ReadingTime.parse(time.export());
         next.edit(book,device,day,seconds);
         JSONObject state=copy(data);put(state,"readingTime",next.export());
-        write("shelf.json",state);data=state;time.replace(next);
+        write("shelf.json",state);data=state;time.applyEdit(next);
         log.phone("time",seconds<0?"undo":"edit","device",device);
     }
     synchronized void retire(String session){

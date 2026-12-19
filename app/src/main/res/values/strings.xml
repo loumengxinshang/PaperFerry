@@ -2,4 +2,6 @@
     <string translatable="false" name="selected_paper">%1$s  ✓</string>
     <string translatable="false" name="reading_streak">%1$s　·　连续 %2$d 天</string>
     <string translatable="false" name="log_status">手机已保存 %1$s　·　%2$d 次连接\n最近 NS2 记录　%3$s</string>
+    <string translatable="false" name="connection_progress">连接进度 · %1$s%2$s</string>
+    <string translatable="false" name="connection_counts">\n本次代理 · 检测 %1$d · 已响应 %2$d · 书架访问 %3$d</string>
 </resources>

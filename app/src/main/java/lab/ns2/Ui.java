@@ -207,15 +207,34 @@ class Ui {
         Art art=new Art(id,page,text,sample);
         l.addView(art,new LinearLayout.LayoutParams(w==0?F:dp(w),dp(h)));return art;
     }
-    class Art extends ImageView implements ViewTreeObserver.OnScrollChangedListener {
+    class Art extends View implements ViewTreeObserver.OnScrollChangedListener {
         final String volume,title;
         final int page;
         final PaintColor sample;
         final Rect visible=new Rect();
         final Paint type=new Paint(Paint.ANTI_ALIAS_FLAG);
         final GradientDrawable placeholder;
-        final Path roundClip=new Path();
-        int clipW,clipH;
+        final Paint ink=new Paint(Paint.ANTI_ALIAS_FLAG|Paint.FILTER_BITMAP_FLAG);
+        final RectF fit=new RectF();
+        final Matrix matrix=new Matrix();
+        BitmapDrawable bound;
+        int boundW,boundH;
+        boolean reportDraw;
+        final Runnable verifyDraw=()->{
+            if(reportDraw&&hasPicture()&&visibleNow()){
+                // The entire next traversal skipped this visible card. Rebuild
+                // only this card's local paint and request a fresh display list.
+                store.log.detail("cache","coverDrawRetry","width",getWidth(),"height",getHeight());
+                resetPaint();postInvalidateOnAnimation();
+            }
+        };
+        long requestedAt;
+        BitmapDrawable getDrawable(){return bound;}
+        boolean hasPicture(){return bound!=null&&!bound.getBitmap().isRecycled();}
+        void resetPaint(){
+            ink.setShader(null);ink.setAlpha(255);boundW=boundH=0;
+            setAlpha(1);invalidate();
+        }
         Runnable unsubscribe;
         final Runnable recheck=this::check;
         int failures;
@@ -225,21 +244,33 @@ class Ui {
         Art(String id,int page,String text,PaintColor sample){
             super(a);
             volume=id;this.page=page;title=text;this.sample=sample;
-            setScaleType(ScaleType.FIT_CENTER);setContentDescription(text);
+            setContentDescription(text);setWillNotDraw(false);
             int hue=volume.hashCode()&255;
             int c=Color.HSVToColor(new float[]{hue,.36f,light?.93f:.43f});
             placeholder=wash(mix(c,soft,.25f),mix(c,card,.5f),8);
-            setBackground(placeholder);setClipToOutline(true);
+            setBackground(placeholder);
         }
         @Override protected void onDraw(Canvas c){
-            if(getDrawable()!=null){
-                if(getWidth()!=clipW||getHeight()!=clipH){
-                    clipW=getWidth();clipH=getHeight();
-                    float scale=Math.min((float)clipW/getDrawable().getIntrinsicWidth(),(float)clipH/getDrawable().getIntrinsicHeight());
-                    float x=(clipW-getDrawable().getIntrinsicWidth()*scale)/2f,y=(clipH-getDrawable().getIntrinsicHeight()*scale)/2f;
-                    roundClip.rewind();roundClip.addRoundRect(x,y,clipW-x,clipH-y,dp(6),dp(6),Path.Direction.CW);
+            if(hasPicture()&&getWidth()>0&&getHeight()>0){
+                Bitmap photo=bound.getBitmap();
+                // One drawing pass. No background-dependent outline, path clip or
+                // animated alpha to carry over when the window surface is replaced.
+                if(ink.getShader()==null||getWidth()!=boundW||getHeight()!=boundH){
+                    boundW=getWidth();boundH=getHeight();
+                    float scale=Math.min((float)boundW/photo.getWidth(),(float)boundH/photo.getHeight());
+                    float x=(boundW-photo.getWidth()*scale)/2,y=(boundH-photo.getHeight()*scale)/2;
+                    fit.set(x,y,boundW-x,boundH-y);
+                    matrix.setScale(scale,scale);matrix.postTranslate(x,y);
+                    BitmapShader shader=new BitmapShader(photo,Shader.TileMode.CLAMP,Shader.TileMode.CLAMP);
+                    shader.setLocalMatrix(matrix);ink.setShader(shader);
                 }
-                int layer=c.save();c.clipPath(roundClip);super.onDraw(c);c.restoreToCount(layer);return;
+                c.drawRoundRect(fit,dp(6),dp(6),ink);
+                if(reportDraw){
+                    reportDraw=false;
+                    store.log.detail("cache","coverDraw","width",boundW,"height",boundH,
+                            "hardware",c.isHardwareAccelerated(),"alpha",Math.round(255*getAlpha()));
+                }
+                return;
             }
             type.setColor(fg);type.setTextSize(dp(13));type.setTextAlign(Paint.Align.CENTER);
             int chars=Math.max(1,(getWidth()-dp(8))/Math.max(1,dp(14)));
@@ -251,11 +282,11 @@ class Ui {
                 c.drawText(title.substring(i*chars,Math.min(title.length(),(i+1)*chars)),getWidth()/2f,getHeight()*.42f+dp(19)*i,type);
         }
         @Override protected void onAttachedToWindow(){
-            super.onAttachedToWindow();getViewTreeObserver().addOnScrollChangedListener(this);wake();
+            super.onAttachedToWindow();store.log.detail("cache","coverAttach");getViewTreeObserver().addOnScrollChangedListener(this);wake();
         }
         @Override protected void onDetachedFromWindow(){
             if(getViewTreeObserver().isAlive())getViewTreeObserver().removeOnScrollChangedListener(this);
-            release();super.onDetachedFromWindow();
+            store.log.detail("cache","coverDetach");release();super.onDetachedFromWindow();
         }
         @Override protected void onLayout(boolean changed,int l,int t,int r,int b){
             super.onLayout(changed,l,t,r,b);
@@ -270,23 +301,28 @@ class Ui {
             super.onWindowVisibilityChanged(visibility);
             // Keep the visible cards through ordinary app switches. Detached and
             // scrolled-away cards still relinquish their images.
+            store.log.detail("cache","coverWindow","visible",visibility==View.VISIBLE,"bound",hasPicture());
             if(visibility==View.VISIBLE)wake();else cancelRequest();
         }
         void wake(){
-            if(getDrawable()!=null){animate().cancel();setAlpha(1);invalidate();return;}
-            if(unsubscribe!=null)return;
+            if(hasPicture()){
+                // Recreate the paint binding even if dimensions and bitmap survived.
+                store.log.detail("cache","coverRebind","width",getWidth(),"height",getHeight());
+                reportDraw=true;resetPaint();removeCallbacks(verifyDraw);postDelayed(verifyDraw,240);return;
+            }
+            if(unsubscribe!=null&&SystemClock.uptimeMillis()-requestedAt<CoverLoader.TIMEOUT_MS)return;
+            if(unsubscribe!=null)cancelRequest();
             removeCallbacks(recheck);removeCallbacks(recheckLater);retryPending=false;failures=0;unavailable="";
             post(recheck);
         }
         void cancelRequest(){
-            token++;removeCallbacks(recheck);removeCallbacks(recheckLater);retryPending=false;
+            token++;removeCallbacks(verifyDraw);removeCallbacks(recheck);removeCallbacks(recheckLater);retryPending=false;
             if(unsubscribe!=null){unsubscribe.run();unsubscribe=null;}
         }
         void release(){
             cancelRequest();
             if(getDrawable()!=null)store.log.detail("cache","coverRelease");
-            setImageDrawable(null);animate().cancel();setAlpha(1);clipW=clipH=0;
-            setBackground(placeholder);
+            bound=null;resetPaint();setBackground(placeholder);
         }
         boolean visibleNow(){
             return live()&&isAttachedToWindow()&&getWindowVisibility()==View.VISIBLE&&isShown()
@@ -299,10 +335,12 @@ class Ui {
             postDelayed(recheckLater,busy?240:250L<<(failures-1));
         }
         final Runnable recheckLater=()->{retryPending=false;check();};
-        void showPicture(CoverLoader.Picture picture,boolean fade){
+        void showPicture(CoverLoader.Picture picture){
             store.log.detail("cache","coverShow");
-            failures=0;unavailable="";setBackground(null);setImageBitmap(picture.bitmap);
-            if(fade&&motion){setAlpha(.35f);animate().alpha(1).setDuration(170).start();}
+            failures=0;unavailable="";setBackground(null);
+            bound=new BitmapDrawable(getResources(),picture.bitmap);
+            reportDraw=true;resetPaint();
+            removeCallbacks(verifyDraw);postDelayed(verifyDraw,240);
             if(sample!=null&&dynamic)sample.apply(picture.color);
         }
         void check(){
@@ -311,22 +349,27 @@ class Ui {
                 if(unsubscribe!=null||getDrawable()!=null||retryPending)release();
                 return;
             }
-            if(getDrawable()!=null||unsubscribe!=null||retryPending||!unavailable.isEmpty()||volume.isEmpty()||store.library==null)return;
+            if(bound!=null&&!hasPicture())release();
+            if(unsubscribe!=null&&SystemClock.uptimeMillis()-requestedAt>=CoverLoader.TIMEOUT_MS){
+                store.log.phone("cache","coverTimeout");cancelRequest();retry(false);return;
+            }
+            if(hasPicture()||unsubscribe!=null||retryPending||!unavailable.isEmpty()||volume.isEmpty()||store.library==null)return;
             Catalog.Volume v=store.library.index.volumes.get(volume);
             if(v!=null&&v.edition.book.novel)return;
             if(v==null||!v.available()){unavailable="请检查来源";invalidate();return;}
             int edge=limit((Math.max(getWidth(),getHeight())+63)/64*64,160,850);
             CoverLoader.Picture cached=coverLoader().get(CoverLoader.key(v,page,edge));
-            if(cached!=null){store.log.detail("cache","coverMemoryHit");showPicture(cached,false);return;}
+            if(cached!=null){store.log.detail("cache","coverMemoryHit");showPicture(cached);return;}
             long request=++token;
             try{
+                requestedAt=SystemClock.uptimeMillis();
                 store.log.detail("cache","coverRequest","edge",edge);
                 unsubscribe=coverLoader().request(v,page,edge,picture->{
                     if(request!=token)return;
                     unsubscribe=null;
                     if(!visibleNow())return;
                     if(store.library.index.volumes.get(volume)!=v){wake();return;}
-                    if(picture==null)retry(false);else showPicture(picture,true);
+                    if(picture==null)retry(false);else showPicture(picture);
                 });
             }catch(RejectedExecutionException busy){retry(true);}
         }

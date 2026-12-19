@@ -40,6 +40,7 @@ public final class MainActivity extends Activity {
     @Override protected void onResume(){super.onResume();db.log.phone("phone","resume");ui.post(tick);studio.resume();}
     @Override public void onWindowFocusChanged(boolean focus){
         super.onWindowFocusChanged(focus);
+        if(db!=null)db.log.detail("phone","windowFocus","focused",focus);
         if(focus&&studio!=null)studio.recoverCovers();
     }
     @Override public void onTrimMemory(int level){

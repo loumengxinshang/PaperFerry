@@ -66,13 +66,18 @@ final class ReadingTime {
     }
     synchronized boolean tracking(String session){return sessions.containsKey(session);}
     synchronized boolean beat(String session,String device,String book,long now,boolean active,long idle){
-        if(pauseMinutes!=0&&idle>=pauseMinutes*60000L)active=false;
+        long until=now;
+        if(pauseMinutes!=0&&idle>=pauseMinutes*60000L){
+            // The last poll may straddle the idle cutoff. Bill only time before it.
+            until=now-Math.min(6500L,idle-pauseMinutes*60000L);
+            active=false;
+        }
         Pulse old=sessions.remove(session);
         if(active&&!book.isEmpty())sessions.put(session,new Pulse(book,device,now));
         if(old!=null&&now>old.at&&now-old.at<=6500){
             // Never charge a gap after sleep, disconnection or a wall-clock change.
             ZoneId zone=ZoneId.systemDefault();
-            long start=old.at/1000L,end=now/1000L;
+            long start=old.at/1000L,end=until/1000L;
             if(start<end){
                 ZonedDateTime t=Instant.ofEpochSecond(start).atZone(zone);
                 int a=t.toLocalTime().toSecondOfDay(),b=a+(int)(end-start);
@@ -126,7 +131,11 @@ final class ReadingTime {
         return result;
     }
     synchronized void replace(ReadingTime next){
-        rows.clear();rows.putAll(next.rows);sessions.clear();dirty=false;flushedAt=0;revision++;
+        sessions.clear();applyEdit(next);
+    }
+    synchronized void applyEdit(ReadingTime next){
+        // Manual corrections on the phone must not interrupt an active NS2 interval.
+        rows.clear();rows.putAll(next.rows);dirty=false;flushedAt=0;revision++;
     }
     private static int union(List<Row> items,BitSet used){
         used.clear();int manual=0;

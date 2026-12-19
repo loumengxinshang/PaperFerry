@@ -129,7 +129,20 @@ final class Diagnostics {
             if(r.optString("event").equals("join")){start=at;sessions++;}
             if(r.optString("side").equals("ns"))nsLast=at;
         }
+        String stage="所选记录中没有连接阶段",lastError="";
         void count(JSONObject r){
+            String event=r.optString("event");
+            switch(event){
+                case "serviceStart":stage="网页已启动";lastError="";break;
+                case "proxyStart":stage="认证代理已启动";break;
+                case "portalSent":stage="已发送认证响应";break;
+                case "portalShelf":stage="已响应书架请求";break;
+                case "join":stage="主机已加入书架";break;
+                case "display":if("ns".equals(r.optString("side")))stage="已收到阅读页显示确认";break;
+                case "timeout":case "leave":stage="主机会话已中断或结束";break;
+                case "serviceStop":stage="网页服务已停止";break;
+            }
+            if("errors".equals(r.optString("category")))lastError=event+" "+r.optString("reason");
             if(first==0)first=r.optLong("at");last=r.optLong("at");
             if(r.optString("side").equals("ns"))ns++;else phone++;
             if(r.optString("event").equals("markProblem"))marks++;
@@ -170,6 +183,7 @@ final class Diagnostics {
         try{
             Stats s=ordered(()->snapshot(scope,source,folder));
             String summary="纸渡 "+LabServer.VERSION+" · "+SCOPES[scope]+" · "+DEVICES[source]+
+                "\n最近连接阶段 · "+s.stage+(s.lastError.isEmpty()?"":"\n最近异常分类 · "+s.lastError.trim())+
                 "\n手机事件 "+s.phone+" · NS2 事件 "+s.ns+" · 异常 "+s.errors+" · 问题标记 "+s.marks+
                 "\n图片加载 "+s.frames+" · 等待 "+s.waits+" 次 · 最长 "+s.longest+" ms · 预读峰值估算 "+s.peak+" 字节"+
                 "\n加载空位 "+s.gaps+" 次 · 最大高度 "+s.gapHeight+" px · 累计 "+s.gapMs+" ms"+

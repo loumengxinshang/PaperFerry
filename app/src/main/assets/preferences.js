@@ -21,7 +21,7 @@ var info={layout:['横屏时尝试并排，已拼好的跨页图保持完整。'
     repeat:'按下立即翻一页，按住后按所选节奏继续翻。',delay:'时间越长，越晚开始连续翻页。',interval:'间隔越长，翻得越慢。加速模式使用此起始间隔。',
     quality:'高清需要更多传输时间。自定义可调整最长边和压缩质量。',minimap:'移动或缩放时短暂显示当前视野的位置。',
     inertia:'只影响手指松开后的滑行，不改变按住时的移动距离。',panSpeed:'放大或临时放大后，用任一摇杆平移画面。',scrollSpeed:'横屏单页、连读和条漫的连续移动速度。',fullscreen:'打开会申请网页全屏。系统底栏是否收起需目视确认。',
-    inset:'仅当底栏遮挡了画面才增加留白。',resume:'重新连接后，能识别上次的已保存位置时直接回到原页。主动回书架后不再自动打开。'};
+    inset:'仅当底栏遮挡了画面才增加留白。',windowNotice:'从打开书架起按约 20 分钟估算。每个窗口只提醒一次，系统可能提前或推迟关闭。',resume:'重新连接后，能识别上次的已保存位置时直接回到原页。主动回书架后不再自动打开。'};
 var state,defs={},list=[],cats=[],rows,nav,tip,preview,capture,raw,lastScreen='',owned=false,requested=false;
 var attempted=false,manualExit=false,screenTimer,activeBefore=ReaderScreen.active();
 var offer=btn(S.$('readerSpace'),'点按进入全屏',function(){full(false,true,true);},'screenOffer');
@@ -291,6 +291,13 @@ function cacheOptions(){
     el('span',sizes,'','预读 '+mb(scan.buffer.bytes)+' / '+mb(scan.budget)+' MiB');
     var bar=el('div',rows,'bufferLevel');
     el('div',bar,'').style.width=Math.min(100,scan.buffer.bytes*100/scan.budget)+'%';
+    if(R.strip){
+        var perf=R.strip.stats,uses=perf.hits+perf.misses;
+        var rate=uses?Math.round(perf.hits*100/uses)+'%':'待滚动';
+        var times=perf.samples?Math.round(perf.load/perf.samples)+' / '+Math.round(perf.decode/perf.samples)+' ms':'待采样';
+        el('div',rows,'guide','本次阅读 · 预读命中 '+rate+' · 峰值 '+mb(perf.peak)+' MiB');
+        el('div',rows,'guide','平均加载 / 解码 '+times+' · 等待 ≥34 ms 共 '+perf.waits+' 次，最长 '+perf.longest+' ms');
+    }
     var grid=el('div',rows,'cacheTable');
     function entry(name,used,idle,cls){
         var line=el('div',grid,cls||'cacheLine');
@@ -400,7 +407,7 @@ function options(){
     }else{
         row('手机连接',S.online?'已连接':'连接中断','查看当前连接状态。',function(){S.toast(S.online?'已连接手机':'正在等待手机');},'connect');
         row('重新连接手机','›','保留阅读现场，重新检查服务。',S.reconnect,'reconnect');
-        option('resume');
+        option('resume');option('windowNotice');
         row('更多排查工具','›','全屏状态、按键检测和触摸诊断。',tools,'diagnostics');
         row(b?'让这本书跟随默认设置':'恢复 NS2 默认设置','›','保留书签、进度、手机偏好和手柄校准。',function(){
             enter('确认恢复',function(){

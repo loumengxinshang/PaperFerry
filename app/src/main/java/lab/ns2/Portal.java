@@ -30,6 +30,7 @@ final class Portal implements Closeable {
     final String address;
     final int port;
     final AtomicLong checks=new AtomicLong(),denied=new AtomicLong(),landings=new AtomicLong();
+    final AtomicLong responses=new AtomicLong();
     volatile Config config;
     volatile String failure="";
     final Thread accept;
@@ -46,6 +47,7 @@ final class Portal implements Closeable {
 
         accept=new Thread(this::listen,"lab-portal");
         accept.start();
+        web.db.log.phone("network","proxyStart","mode",config.mode.name());
     }
     static InetAddress ipv4(String ip)throws IOException{
         if(!ip.matches("[0-9]{1,3}(\\.[0-9]{1,3}){3}"))throw new IOException("需要热点 IPv4");
@@ -75,10 +77,11 @@ final class Portal implements Closeable {
         if(!closed)web.lost();
     }
     boolean listening(){return !closed&&!listener.isClosed()&&accept.isAlive();}
-    void configure(Config c){config=c;}
+    void configure(Config c){config=c;web.db.log.phone("network","proxyMode","mode",c.mode.name());}
     public void close(){
         if(closed)return;
         closed=true;
+        web.db.log.phone("network","proxyStop","checks",checks.get(),"sent",responses.get(),"denied",denied.get());
         LabServer.shut(listener);
         workers.shutdownNow();
         for(Socket s:active)LabServer.shut(s);
@@ -141,9 +144,20 @@ final class Portal implements Closeable {
             "<p><small>"+dest+"</small></p>"+js+"</body></html>";
         x.text(200,"text/html; charset=utf-8",page);
     }
-    void finished(LabServer.Exchange x){if(x.checkHost.isEmpty())denied.incrementAndGet();}
+    void finished(LabServer.Exchange x){
+        boolean check=!x.checkHost.isEmpty();
+        boolean sent=check&&(x.status==200||x.status==302)&&x.problem.isEmpty();
+        if(sent)responses.incrementAndGet();
+        if(!check)denied.incrementAndGet();
+        // The category and status suffice. Never retain the target, address or request.
+        web.db.log.phone(sent?"network":"errors",sent?"portalSent":check?"portalFailed":"proxyDenied",
+                "status",x.status,"mode",x.checkConfig==null?"":x.checkConfig.mode.name(),
+                "ms",(System.nanoTime()-x.nano)/1000000);
+    }
     void landing(LabServer.Exchange x){
-        if(x.path.equals("/shelf")&&x.query.containsKey("entry"))landings.incrementAndGet();
+        if(x.path.equals("/shelf")&&x.query.containsKey("entry")&&x.status==200&&x.problem.isEmpty()){
+            landings.incrementAndGet();web.db.log.phone("network","portalShelf");
+        }
     }
     static String diagnosis(Exception e){
         String msg=e.toString(),s=msg.toLowerCase(Locale.ROOT);

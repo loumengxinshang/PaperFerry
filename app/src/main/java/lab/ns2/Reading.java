@@ -53,6 +53,7 @@ final class Reading {
         choice("scrollSpeed","滚动速度","慢速 标准 快速");
         put(DEFAULTS,"panSpeed",1);put(DEFAULTS,"scrollSpeed",1);
         choice("resume","重新进入时继续阅读","开启 关闭");
+        choice("windowNotice","窗口时间提醒","关闭 提前1分钟 提前2分钟 提前3分钟");
         choice("shoulders","翻页肩键","沿用原键位 ZL/ZR L/R");
         choice("rotation","旋转","正常 顺时针90° 逆时针90°");
         choice("minimap","位置小地图","开启 关闭");
@@ -91,8 +92,8 @@ final class Reading {
         choice("diagnostic","阅读性能诊断","关闭 开启");
     }
     static final List<String> PHONE_ONLY=Arrays.asList("haptic","volume","awake","brightness","immersive");
-    static final List<String> NS_ONLY=Arrays.asList("inset","seam","pointer","fullscreen","resume","shoulders","panSpeed","scrollSpeed","inertia");
-    static final List<String> GLOBAL_ONLY=Arrays.asList("theme","haptic","motion","color","diagnostic","inset","pointer","fullscreen","resume","shoulders","panSpeed","scrollSpeed","inertia");
+    static final List<String> NS_ONLY=Arrays.asList("windowNotice","inset","seam","pointer","fullscreen","resume","shoulders","panSpeed","scrollSpeed","inertia");
+    static final List<String> GLOBAL_ONLY=Arrays.asList("windowNotice","theme","haptic","motion","color","diagnostic","inset","pointer","fullscreen","resume","shoulders","panSpeed","scrollSpeed","inertia");
     static JSONObject schema(boolean phone){
         JSONArray rows=new JSONArray();
         for(String k:TITLES.keySet()){

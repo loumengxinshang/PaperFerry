@@ -209,8 +209,15 @@ function modalAction(action){
     }
     return true;
 }
+var openedAt=now(),warned=false;
 function clock(){
     var d=new Date();
+    var lead=S.prefs.windowNotice||0,remaining=1200000-(now()-openedAt);
+    if(lead&&!warned&&remaining>0&&remaining<=lead*60000&&S.alive&&S.online&&!document.hidden&&
+        !S.modal&&!S.panel&&!S.busy&&!S.rebinding&&$('toast').hidden){
+        warned=true;
+        toast('预计窗口还剩约 '+Math.ceil(remaining/60000)+' 分钟 · 请确认进度已保存',6000);
+    }
     $('clock').textContent=('0'+d.getHours()).slice(-2)+':'+('0'+d.getMinutes()).slice(-2);
 }
 var paintTimer,color='';
@@ -640,7 +647,7 @@ function resume(ticket){
         p.missing||e.edition.missing||!e.vol.available){
         toast('上次的书或进度有变化，请选择继续阅读',3200);return false;
     }
-    S.open({vol:p.vol,page:p.page,image:p.image,y:p.y,base:p.rev,why:'reentry'});
+    S.open({vol:p.vol,page:p.page,image:p.image,y:p.y,base:p.rev,anchor:ticket.anchor,why:'reentry'});
     return true;
 }
 var startup;
@@ -691,7 +698,7 @@ listen(window,'pagehide',function(){
         try{
             var x=new XMLHttpRequest();x.open('POST',unique('/api/shelf?do=leave'),true);
             x.setRequestHeader('X-Lab',sid);x.setRequestHeader('Content-Type','application/json');
-            x.send(JSON.stringify({op:'leave',id:S.id}));
+            x.send(JSON.stringify({op:'leave',id:S.id,anchor:S.readingAnchor&&S.readingAnchor()}));
         }catch(ignore){}
     }
     // A restored document must reconnect to the phone before showing any library data.
