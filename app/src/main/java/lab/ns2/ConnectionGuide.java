@@ -27,6 +27,7 @@ final class ConnectionGuide extends Ui {
     private LinearLayout body,footer;
     private final Runnable pulse=this::tick;
     private ReaderHub observed;
+    private Portal shownProxy;
     private boolean paused,returned;
     private final Runnable signal=()->ui.post(pulse);
     private void observe(ReaderHub current){
@@ -45,13 +46,19 @@ final class ConnectionGuide extends Ui {
     }
     boolean known(){return prefs.getBoolean(SEEN,false);}
     private boolean active(){return live()&&host.ready&&host.page.equals("guide")&&page!=null;}
-    private boolean online(){ReaderHub h=Services.hub();return h!=null&&h.portalOnline();}
-    private boolean recent(){ReaderHub h=Services.hub();return h!=null&&h.hasRecentPortal();}
+    private ReaderHub.Client connected(boolean includeHidden){
+        Portal p=running();
+        return p==null||p.web.hub==null?null:p.web.hub.portalClient(p,includeHidden);
+    }
+    private boolean online(){return connected(false)!=null;}
+    private boolean recent(){return connected(true)!=null;}
     private boolean reconnect(){return prior&&known()&&!recent();}
     private static Portal running(){
         LabServer web=LabService.server;
         Portal p=web==null?null:web.portal;
-        return p!=null&&web.listening()&&p.listening()&&!"127.0.0.1".equals(p.address)?p:null;
+        if(p==null||!web.listening()||!p.listening()||"127.0.0.1".equals(p.address))return null;
+        // During a gateway change the old proxy may still be shutting down.
+        return web.readerAddress.isEmpty()||web.readerAddress.equals(p.address)?p:null;
     }
     private boolean bound(){
         Portal p=running();
@@ -61,7 +68,7 @@ final class ConnectionGuide extends Ui {
         if(page==null)return;
         observe(null);ui.removeCallbacks(pulse);
         host.content.setKeepScreenOn(false);
-        ++ticket;page=null;body=footer=null;before=null;checking=keepAwake=passed=slow=false;
+        ++ticket;page=null;shownProxy=null;body=footer=null;before=null;checking=keepAwake=passed=slow=false;
         address=failure="";displayed=failed=-1;origin=Page.FIRST;
     }
     void save(Bundle b){
@@ -130,11 +137,15 @@ final class ConnectionGuide extends Ui {
     }
     void show(){
         theme();
+        shownProxy=running();
         if(page==null){
             prior=known();since=SystemClock.elapsedRealtime();
-            Portal p=running();
-            if(p!=null){address=p.address;port=p.port;}
-            page=online()?Page.DONE:p!=null?Page.FORM:Page.FIRST;
+            page=online()?Page.DONE:shownProxy!=null?Page.FORM:Page.FIRST;
+        }
+        // Keep the proposed address separate from the address the console must enter.
+        if(shownProxy!=null&&(page==Page.FORM||page==Page.WAIT||page==Page.DONE)){
+            if(page==Page.WAIT&&!bound())page=Page.FORM;
+            address=shownProxy.address;port=shownProxy.port;
         }
         if(!paused)observe(Services.hub());
         if(before!=null&&returned&&!paused)ui.post(()->{if(active()&&before!=null)detect();});
@@ -167,19 +178,19 @@ final class ConnectionGuide extends Ui {
     }
     private void header(){
         LinearLayout top=group(host.content,true,13);
-        iconButton(top,"back","返回",host::back);
+        iconButton(top,"close","退出向导，返回首页",()->host.tab("home"));
         if(width()>=360){
             ImageView mark=new ImageView(a);mark.setImageResource(R.drawable.pf_brand);
             top.addView(mark,dp(30),dp(30));space(top,9,0);
         }
         flex(label(top,"连接 Switch 2",width()<360?17:19,fg,true));
         if(page!=Page.HELP)link(top,"遇到问题",()->go(Page.HELP));
-        int current;
-        switch(page){
-            case FIRST:case MULTI:case MISSING:case READY:case STARTING:current=0;break;
-            case ROUTE:case FORM:current=1;break;
-            default:current=2;
-        }
+        // Viewing diagnostics or a progress page is not a connection event.
+        Page main=base();
+        int current=0;
+        if(main==Page.DONE&&recent())current=2;
+        else if(main==Page.FORM||main==Page.WAIT||page==Page.ROUTE||
+                (page==Page.CHECK||page==Page.WINDOW||page==Page.UNAVAILABLE)&&shownProxy!=null)current=1;
         LinearLayout rail=group(host.content,true,20);
         String[] steps={"手机热点","主机设置","进入书架"};
         for(int i=0;i<3;i++){
@@ -211,19 +222,25 @@ final class ConnectionGuide extends Ui {
     private void option(String name,Runnable run){divider();setting(body,name,"",run);}
     private void field(String key,String value,boolean big,boolean highlight){
         divider();
-        boolean stack=big&&(width()<355||a.getResources().getConfiguration().fontScale>1.15f);
-        LinearLayout row=group(body,!stack,0);padding(row,0,9);row.setMinimumHeight(dp(47));
+        LinearLayout row=group(body,true,0);padding(row,0,9);row.setMinimumHeight(dp(47));
         TextView k=label(row,key,14,fg,false);
-        if(!stack)flex(k);
         TextView v=label(row,value,big?27:14,highlight||big?accent:fg,true);
-        v.setGravity(Gravity.END|Gravity.CENTER_VERTICAL);
-        if(big){
-            v.setTypeface(android.graphics.Typeface.DEFAULT_BOLD);
-            v.setMaxLines(1);
-            v.setAutoSizeTextTypeUniformWithConfiguration(14,27,1,android.util.TypedValue.COMPLEX_UNIT_SP);
-            if(!stack)v.setMaxWidth(dp(width()-138));
-        }
         if(highlight){v.setBackground(round(tint,8));padding(v,8,4);}
+        v.setGravity(Gravity.END|Gravity.CENTER_VERTICAL);
+        if(!big){flex(k);return;}
+        // Do not auto-size inside a wrap-content TextView. Some Android builds
+        // measure a short first line and clip the remaining IPv4 octets.
+        v.setTypeface(android.graphics.Typeface.DEFAULT_BOLD);
+        v.setTextDirection(View.TEXT_DIRECTION_LTR);v.setMaxLines(1);
+        int room=dp(Math.min(width()-36,760)-30);
+        int inset=v.getPaddingLeft()+v.getPaddingRight()+dp(3);
+        float natural=v.getPaint().measureText(value);
+        if(k.getPaint().measureText(key)+dp(16)+natural+inset>room){
+            row.setOrientation(LinearLayout.VERTICAL);
+            v.setLayoutParams(params(F,W,0));
+            if(natural>room-inset)v.setTextSize(android.util.TypedValue.COMPLEX_UNIT_PX,
+                v.getTextSize()*Math.max(1,room-inset)/natural);
+        }else flex(k);
     }
     private void step(int index,String text,int state){
         divider();
@@ -244,7 +261,7 @@ final class ConnectionGuide extends Ui {
         }
         return out;
     }
-    static String suggest(Map<String,String> local,List<String> priorAddresses,String confirmed){
+    static String suggest(Map<String,String> local,List<String> priorAddresses){
         List<String> fresh=new ArrayList<>(),hotspots=new ArrayList<>();
         for(Map.Entry<String,String> pair:local.entrySet()){
             String name=pair.getValue();
@@ -254,7 +271,7 @@ final class ConnectionGuide extends Ui {
         if(fresh.size()==1&&(hotspots.isEmpty()||hotspots.contains(fresh.get(0))))return fresh.get(0);
         if(fresh.size()>1||hotspots.size()>1)return "";
         if(hotspots.size()==1)return hotspots.get(0);
-        if(local.containsKey(confirmed))return confirmed;
+        // A remembered address can now belong to a different Wi-Fi network.
         return local.size()==1?local.keySet().iterator().next():"";
     }
     private void first(){
@@ -270,7 +287,7 @@ final class ConnectionGuide extends Ui {
     }
     private void detect(){
         choices=gateways(Services.addresses());
-        String ip=suggest(choices,before,known()?prefs.getString(IP,""):"");
+        String ip=suggest(choices,before);
         before=null;
         if(ip.isEmpty())go(choices.isEmpty()?Page.MISSING:Page.MULTI);
         else select(ip);
@@ -360,8 +377,10 @@ final class ConnectionGuide extends Ui {
         });
     }
     private void pair(){
-        field("服务器",address,true,differentIp());
-        field("端口",String.valueOf(port),true,differentPort());
+        if(shownProxy==null)return;
+        String ip=shownProxy.address;int actualPort=shownProxy.port;
+        field("服务器",ip,true,known()&&!ip.equals(prefs.getString(IP,ip)));
+        field("端口",String.valueOf(actualPort),true,known()&&actualPort!=prefs.getInt(PORT,actualPort));
     }
     private void form(){
         ReaderHub.Link l=link();displayed=phase(l);round=l==null?0:l.round;
@@ -373,6 +392,7 @@ final class ConnectionGuide extends Ui {
         keep.setTextSize(14);keep.setTextColor(muted);keep.setMinHeight(dp(44));
         keep.setOnCheckedChangeListener((button,on)->{keepAwake=on;host.content.setKeepScreenOn(on);});
         host.content.addView(keep,params(F,W,0));
+        link(host.content,"服务器与主机网关不一致？重新选择",this::choose);
         primary("查看连接进度",this::waiting);
         secondary("找不到这个页面",()->go(Page.ROUTE));
     }
@@ -381,7 +401,8 @@ final class ConnectionGuide extends Ui {
         step(1,"找到手机热点，先用密码连接一次。",1);
         step(2,"再次点这个热点，选择「更改设置」。",0);
         step(3,"向下找到「代理服务器设置」。",0);
-        GuidePicture.add(this,host.content,running());
+        GuidePicture.add(this,host.content,shownProxy);
+        if(shownProxy!=null){body=tile(host.content);pair();}
         hint("只修改这个热点的设置。");
         primary(running()!=null?"查看需要填写的值":"检查热点地址",this::openForm);
         secondary("返回上一步",host::back);
@@ -393,7 +414,7 @@ final class ConnectionGuide extends Ui {
     }
     private int phase(ReaderHub.Link l){
         // Direct browser joins also use the hub, but skip the proxy entirely.
-        return l==null||(l.mask&1)==0?0:Math.min(3,l.done);
+        return l==null||shownProxy==null||shownProxy.checks.get()==0||(l.mask&1)==0?0:Math.min(3,l.done);
     }
     void tick(){
         if(!active()||paused)return;
@@ -410,10 +431,17 @@ final class ConnectionGuide extends Ui {
             }else{ui.removeCallbacks(pulse);ui.postDelayed(pulse,300);}
             return;
         }
+        Portal current=running();
         if(page==Page.DONE&&!recent()){
             prior=known();
-            if(running()!=null)waiting();else go(Page.FIRST);
+            if(current==null)go(Page.FIRST);
+            else if(current!=shownProxy)openForm();
+            else waiting();
             return;
+        }
+        if(current!=shownProxy){
+            if(current!=null&&(page==Page.FORM||page==Page.WAIT)){openForm();return;}
+            if(page==Page.ROUTE||page==Page.WINDOW||page==Page.DONE){host.redraw();return;}
         }
         if(page!=Page.FORM&&page!=Page.WAIT&&page!=Page.CHECK)return;
         if(online()){go(Page.DONE);return;}
@@ -443,6 +471,8 @@ final class ConnectionGuide extends Ui {
         String[] tasks={"收到主机请求","手机已回复","书架页面已发送","主机页面已打开"};
         String[] active={"等待主机请求","手机正在回复","等待主机打开书架","等待页面回报在线"};
         title(names[displayed],descriptions[displayed]);
+        pair();
+        body=tile(host.content);
         for(int i=0;i<4;i++)step(i+1,i==displayed?active[i]:tasks[i],i<displayed?2:i==displayed?1:0);
         if(slow||failed>=0){
             String[] advice={"还没有主机请求。先检查手机服务，再核对主机上的服务器和端口。",
@@ -509,7 +539,7 @@ final class ConnectionGuide extends Ui {
         boolean same=p!=null&&p.address.equals(prefs.getString(IP,""))&&p.port==prefs.getInt(PORT,0);
         title(same?"只需重新连接一次":"先核对手机服务","系统约 20 分钟会关窗。手机热点和阅读服务保持开启。");
         field("手机服务",p==null?"检查服务":"正在运行",false,true);
-        if(p!=null)field("代理设置",same?"与上次一致":"有变化",false,true);
+        if(p!=null){field("代理设置",same?"与上次一致":"有变化",false,true);pair();}
         step(1,"在主机上选择原热点，点「连接到此网络」。",1);
         step(2,"出现登录提示后点 OK。",0);
         hint("能匹配时会回到原页，否则点「继续阅读」。");
@@ -522,12 +552,10 @@ final class ConnectionGuide extends Ui {
         check.setGravity(Gravity.CENTER);check.setBackground(round(tint,32));
         check.setLayoutParams(params(dp(64),dp(64),15));
         title("已连接到 Switch 2","阅读期间，请保持手机热点和阅读服务开启。");
-        ReaderHub hub=Services.hub();String state="书架已打开";
-        if(hub!=null)for(ReaderHub.Client c:hub.targets())if(c.opened){
-            if(c.scene.equals("novel")||c.scene.equals("read")||c.scene.equals("menu"))state="阅读中";
-            break;
-        }
-        field("主机页面",state,false,true);field("阅读服务","运行中",false,true);
+        ReaderHub.Client c=connected(true);
+        boolean reading=c!=null&&(c.scene.equals("novel")||c.scene.equals("read")||c.scene.equals("menu"));
+        field("主机页面",reading?"阅读中":"书架已打开",false,true);
+        field("阅读服务","运行中",false,true);pair();
         primary("完成",()->host.tab("service"));
         hint("读完后请关闭手机服务，并恢复这个热点原来的代理设置。");
         secondary("如何结束连接",()->go(Page.END));

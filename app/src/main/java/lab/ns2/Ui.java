@@ -181,6 +181,7 @@ class Ui {
                     case "service":c.drawRoundRect(2,4,22,17,3,3,p);c.drawLine(8,21,16,21,p);c.drawLine(12,17,12,21,p);c.drawLine(6,10,9,10,p);c.drawLine(7.5f,8.5f,7.5f,11.5f,p);c.drawPoint(16,11,p);c.drawPoint(18,9,p);break;
                     case "settings":for(int i=0;i<3;i++){float x=i==1?15:8,y=5+i*7;c.drawLine(3,y,x-2,y,p);c.drawLine(x+2,y,21,y,p);c.drawCircle(x,y,2.3f,p);}break;
                     case "add":c.drawLine(12,4,12,20,p);c.drawLine(4,12,20,12,p);break;
+                    case "close":c.drawLine(5,5,19,19,p);c.drawLine(5,19,19,5,p);break;
                     case "back":path.moveTo(14,5);path.lineTo(7,12);path.lineTo(14,19);break;
                     case "chevron":path.moveTo(9,5);path.lineTo(16,12);path.lineTo(9,19);break;
                     case "search":c.drawCircle(10.5f,10.5f,6.7f,p);c.drawLine(15.5f,15.5f,21,21,p);break;

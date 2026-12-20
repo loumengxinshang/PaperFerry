@@ -22,7 +22,7 @@ final class Services extends Ui {
     TextView summary,details,stages,live,remoteState,caption,receipt,toggle,remoteSelect,health,protection,traffic;
     Switch compactPower;
     final ConnectionGuide wizard;
-    TextView introduction,reconnect;
+    TextView introduction,reconnect,gateway;
     ConnectionStrip connection;
     ReaderHub.Command command;
     String target="",addressNote="";
@@ -34,7 +34,7 @@ final class Services extends Ui {
         super(studio.main);host=studio;main=studio.main;options=main.prefs;wizard=new ConnectionGuide(this);
     }
     void clear(){
-        introduction=reconnect=null;
+        introduction=reconnect=gateway=null;
         if(!host.page.equals("guide"))wizard.leave();
         if(connection!=null){connection.unbind();connection=null;}
         theme();summary=details=stages=live=remoteState=caption=receipt=toggle=remoteSelect=health=null;
@@ -165,7 +165,7 @@ final class Services extends Ui {
         stages=note(top,"");
         LinearLayout connection=tile(host.content);
         setting(connection,"个人热点","系统设置",this::hotspot);
-        setting(connection,"热点网关",options.getString("proxyIp","手动选择"),()->chooseIp(null));
+        gateway=setting(connection,"热点网关",options.getString("proxyIp","手动选择"),()->chooseIp(null));
         setting(connection,"运行自检","检查本机监听",this::check);
         health=note(connection,"仅在受信任的个人热点上开启。书架未设密码，同网设备可能看到书库、阅读漫画和更改进度。结束后请停止服务。");
         heading(host.content,"会话与高级设置");
@@ -292,7 +292,9 @@ final class Services extends Ui {
                 traffic.setText(a.getString(R.string.traffic,ServiceStatus.total(web==null?0:web.bytes.get()),
                         rendered<0?"—":rendered+" ms"));
                 Map<String,String> current=addresses();
-                String ip=proxy==null?automatic(current):proxy.address;
+                String ip=proxy!=null&&proxy.listening()?proxy.address:
+                        running&&!web.readerAddress.isEmpty()?web.readerAddress:automatic(current);
+                if(gateway!=null)gateway.setText(running&&!ip.isEmpty()?ip:options.getString("proxyIp","手动选择"));
                 if(service!=null&&!service.gatewayNote.isEmpty())addressNote=service.gatewayNote;
                 else if(service!=null)addressNote="";
                 String hotspot=ip.isEmpty()?"未知，请核对网关":current.containsKey(ip)?"本机有相应网卡，热点状态待核对":"网关已变化，请重新选择";

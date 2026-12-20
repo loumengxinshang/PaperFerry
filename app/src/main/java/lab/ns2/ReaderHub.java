@@ -43,15 +43,16 @@ final class ReaderHub implements Closeable {
         String agent="";
         Arrival(String ip,String address,int port){this.ip=ip;this.address=address;this.port=port;}
     }
-    synchronized boolean portalOnline(){
+    boolean portalOnline(){return portalClient(null,false)!=null;}
+    // A rebind can leave the previous document alive. It cannot confirm the new endpoint.
+    synchronized Client portalClient(Portal endpoint,boolean includeHidden){
         long t=now();
-        for(Client c:clients.values())if(c.opened&&c.ready(t))return true;
-        return false;
-    }
-    synchronized boolean hasRecentPortal(){
-        long t=now();
-        for(Client c:clients.values())if(c.opened&&!c.reader.closed&&t-c.touched<LIVE)return true;
-        return false;
+        for(Client c:clients.values()){
+            if(!c.opened||c.origin==null||c.reader.closed||t-c.touched>=LIVE)continue;
+            if(endpoint!=null&&(!endpoint.address.equals(c.origin.address)||endpoint.port!=c.origin.port))continue;
+            if(includeHidden||c.ready(t))return c;
+        }
+        return null;
     }
     private String connecting="";
     private final LinkedHashMap<String,Boolean> probes=new LinkedHashMap<>();
