@@ -10,6 +10,7 @@ import org.junit.*;
 import org.junit.runner.RunWith;
 import org.robolectric.*;
 import org.robolectric.annotation.*;
+import org.robolectric.shadows.ShadowToast;
 import static lab.ns2.ImportTest.*;
 import static lab.ns2.Records.obj;
 import static org.junit.Assert.*;
@@ -37,7 +38,6 @@ public class GuideTest {
     static void tap(Studio s,String label){
         View v=find(s.root,label);assertNotNull(label+" in "+text(s.root),v);
         if(!v.isClickable())v=(View)v.getParent();
-        if(v instanceof android.widget.CheckBox){v.performClick();return;}
         assertTrue(label,v.performClick());
     }
     @Test public void firstRunHidesRecoveryEvenAfterFailuresAndRestore()throws Exception{
@@ -60,7 +60,7 @@ public class GuideTest {
         try(org.robolectric.android.controller.ActivityController<MainActivity> c=Robolectric.buildActivity(MainActivity.class).setup()){
             Studio s=c.get().studio;await(()->s.ready);
             s.go("guide");
-            ConnectionGuide.remember(s.options,IP,9585);
+            ConnectionGuide.remember(s.options,IP,9585,true);
             s.redraw();tap(s,"遇到问题");clean(s); // still the first attempt
             s.tab("home");
             assertNull(find(s.content,"第一次连接 Switch 2？查看引导"));
@@ -78,7 +78,7 @@ public class GuideTest {
     @Test public void staleHistoryDoesNotAuthorizeRecoveryAndDiagnosticsDoNotTriggerIt()throws Exception{
         try(org.robolectric.android.controller.ActivityController<MainActivity> c=Robolectric.buildActivity(MainActivity.class).setup()){
             Studio s=c.get().studio;await(()->s.ready);
-            ConnectionGuide.remember(s.options,IP,9555);s.go("guide");tap(s,"遇到问题");
+            ConnectionGuide.remember(s.options,IP,9555,true);s.go("guide");tap(s,"遇到问题");
             tap(s,"保存后没有出现登录提示");
             await(()->find(s.content,"检查手机服务")!=null);clean(s);
             tap(s,"遇到问题");assertFalse(text(s.root).contains("eShop"));
@@ -104,7 +104,7 @@ public class GuideTest {
         Library db=PhoneStore.get(RuntimeEnvironment.getApplication()).await();
         try(ReaderHub hub=new ReaderHub(db)){
             List<String> hits=new ArrayList<>();
-            hub.onOpened=(ip,port)->hits.add(ip+":"+port);
+            hub.onOpened=(ip,port,home)->hits.add(ip+":"+port+":"+home);
             hub.arrival("a","pad",IP,9876);hub.landing("a","page-1","other","test");
             String direct=hub.request("other",obj("op","join","run",1)).getString("id");
             hub.request("other",obj("op","poll","id",direct,"poll",1,"scene","home","visible",true));
@@ -117,7 +117,9 @@ public class GuideTest {
             hub.request("pad",obj("op","poll","id",valid,"poll",4,"visible",true));
             assertTrue(hits.isEmpty());assertFalse(hub.portalOnline());
             for(int seq=5;seq<8;seq++)hub.request("pad",obj("op","poll","id",valid,"poll",seq,"scene","novel","busy",true,"visible",true));
-            assertTrue(hub.portalOnline());assertEquals(Collections.singletonList(IP+":9876"),hits);
+            assertTrue(hub.portalOnline());assertEquals(Collections.singletonList(IP+":9876:false"),hits);
+            for(int seq=8;seq<11;seq++)hub.request("pad",obj("op","poll","id",valid,"poll",seq,"scene","home","visible",true));
+            assertEquals(Arrays.asList(IP+":9876:false",IP+":9876:true"),hits);
             hub.request("pad",obj("op","leave","id",valid));assertFalse(hub.portalOnline());
         }
     }
@@ -173,13 +175,13 @@ public class GuideTest {
                 Portal first=web.portal=new Portal(web,a.db,"127.100.110.120",0,new Portal.Config(0,4));
                 web.readerAddress=first.address;
                 s.options.edit().putString("proxyIp",IP).putInt("proxyPort",9999).apply();
-                ConnectionGuide.remember(s.options,IP,9999);
+                ConnectionGuide.remember(s.options,IP,9999,true);
                 s.tab("service");assertEquals(first.address,s.services.gateway.getText().toString());
                 tap(s,"连接向导");expectEndpoint(s,first);expectStep(s,"主机设置");
                 tap(s,"找不到这个页面");expectEndpoint(s,first);
                 assertNotNull(find(s.content,"主机代理设置示意图，服务器 "+first.address+"，端口 "+first.port+"，自动验证关闭"));
                 tap(s,"下一项");assertNotNull(find(s.content,"服务器   "+first.address));
-                tap(s,"查看需要填写的值");tap(s,"查看连接进度");
+                tap(s,"查看需要填写的值");assertNull(find(s.root,"查看连接进度"));
                 expectStep(s,"主机设置");expectEndpoint(s,first);
                 web.hub.arrival("old","pad",first.address,first.port);
                 web.hub.landing("old","page-2","pad","test");
@@ -191,10 +193,10 @@ public class GuideTest {
                 web.readerAddress=next.address;
                 s.tick();expectStep(s,"主机设置");expectEndpoint(s,next);
                 assertFalse(text(s.content).contains(first.address));
-                tap(s,"查看连接进度");expectStep(s,"主机设置");expectEndpoint(s,next);
+                assertTrue(s.content.getKeepScreenOn());
                 tap(s,"退出向导，返回首页");assertEquals("home",s.page);
                 assertTrue(s.trail.isEmpty());assertTrue(web.listening()&&next.listening());
-                s.go("guide");tap(s,"填写时保持手机亮屏");assertTrue(s.content.getKeepScreenOn());
+                s.go("guide");assertTrue(s.content.getKeepScreenOn());
                 tap(s,"退出向导，返回首页");
                 assertEquals("home",s.page);assertFalse(s.content.getKeepScreenOn());
                 assertTrue(web.listening()&&next.listening());s.tick();assertEquals("home",s.page);
@@ -212,21 +214,30 @@ public class GuideTest {
             try(LabServer web=new LabServer(assets,a.db,obj(),0,true,s.lib)){
                 LabService.server=web;
                 Portal p=web.portal=new Portal(web,a.db,"127.0.0.2",0,new Portal.Config(0,4));
-                web.hub.onOpened=(addr,port)->ConnectionGuide.remember(s.options,addr,port);
+                web.hub.onOpened=(addr,port,home)->ConnectionGuide.confirm(s.options,addr,port,home);
                 assertTrue(Services.ping(web));assertFalse(s.services.wizard.known());
                 s.options.edit().putString("proxyIp",IP).putInt("proxyPort",9999).apply();
                 s.go("guide");assertNotNull(find(s.content,"在主机上填写代理"));
                 expectStep(s,"主机设置");expectEndpoint(s,p);
                 assertFalse(text(s.content).contains("/shelf"));clean(s);
-                tap(s,"填写时保持手机亮屏");assertTrue(s.content.getKeepScreenOn());
-                tap(s,"查看连接进度");assertFalse(s.content.getKeepScreenOn());
-                expectStep(s,"主机设置");expectEndpoint(s,p);
-                assertNotNull(find(s.content,"等待主机请求"));
+                assertTrue(s.content.getKeepScreenOn());
+                tap(s,"遇到问题");assertFalse(s.content.getKeepScreenOn());
+                tap(s,"回到刚才的步骤");assertTrue(s.content.getKeepScreenOn());
+                assertNull(find(s.root,"填写时保持手机亮屏"));
+                assertNull(find(s.root,"查看连接进度"));
+                s.tick();expectStep(s,"主机设置");expectEndpoint(s,p);
+                assertNull(find(s.content,"已收到主机请求"));
                 String reply=local(p.address,p.port,"ctest.cdn.nintendo.net","/");
                 assertTrue(reply,reply.startsWith("HTTP/1.1 302"));
                 await(()->web.hub.connection().done==2);
-                s.tick();clean(s);assertNotNull(find(s.content,"请在主机上点 OK"));
-                expectStep(s,"主机设置");expectEndpoint(s,p);
+                await(()->find(s.content,"请在主机上点 OK")!=null);
+                clean(s);assertFalse(s.content.getKeepScreenOn());
+                tap(s,"退出向导，返回首页");
+                tap(s,"第一次连接 Switch 2？查看引导");
+                assertNotNull(find(s.content,"请在主机上点 OK"));
+                expectStep(s,"主机设置");assertNull(find(s.content,p.address));
+                tap(s,"查看代理设置");expectEndpoint(s,p);
+                tap(s,"收起代理设置");assertNull(find(s.content,p.address));
                 tap(s,"遇到问题");clean(s);tap(s,"回到刚才的步骤");clean(s);
                 String route=reply.substring(reply.indexOf("/shelf?entry=")).split("\r\n")[0];
                 String html=local("127.0.0.1",web.port,"127.0.0.1:"+web.port,route);
@@ -235,11 +246,11 @@ public class GuideTest {
                 long doc=Long.parseLong(run.substring(run.lastIndexOf('-')+1));
                 String id=web.hub.request("127.0.0.1",obj("op","join","run",doc)).getString("id");
                 s.tick();assertNotNull(find(s.content,"正在打开书架"));clean(s);
-                expectStep(s,"主机设置");expectEndpoint(s,p);
+                expectStep(s,"主机设置");tap(s,"查看代理设置");expectEndpoint(s,p);
                 assertFalse(s.services.wizard.known());
                 web.hub.request("127.0.0.1",obj("op","poll","id",id,"poll",1,"scene","home","visible",true));
                 s.tick();assertTrue(s.services.wizard.known());assertNotNull(find(s.content,"已连接到 Switch 2"));
-                expectStep(s,"进入书架");expectEndpoint(s,p);
+                expectStep(s,"进入书架");assertNull(find(s.content,p.address));
                 assertNotNull(find(s.bar,"完成"));
                 assertFalse(text(s.root).contains("试读"));
                 assertNull(find(s.content,"导入自己的书"));
@@ -249,15 +260,64 @@ public class GuideTest {
                 s.tick();tap(s,"遇到问题");clean(s);tap(s,"回到刚才的步骤");clean(s);
                 web.hub.request("127.0.0.1",obj("op","poll","id",id,"poll",3,"scene","home","visible",true));
                 s.tick();assertNotNull(find(s.content,"已连接到 Switch 2"));
-                tap(s,"完成");assertEquals("service",s.page);
+                tap(s,"完成");assertEquals("home",s.page);
+                assertNull(find(s.content,"第一次连接 Switch 2？查看引导"));
                 assertTrue(s.lib.index.sources.isEmpty());assertTrue(web.hub.portalOnline());
-                tap(s,"连接向导");clean(s);
+                s.tab("service");tap(s,"连接向导");clean(s);
+                assertNotNull(find(s.content,"先选中已经连过的热点"));expectEndpoint(s,p);
                 web.hub.request("127.0.0.1",obj("op","leave","id",id));s.tick();
+                expectStep(s,"主机设置");expectEndpoint(s,p);
                 clean(s);tap(s,"遇到问题");assertNotNull(find(s.content,LOCKED));
                 assertFalse(text(s.root).contains("eShop"));tap(s,LOCKED);
                 assertTrue(text(s.root).contains("Nintendo eShop"));
                 s.tab("service");assertNull(web.hub.linkChanged);
             }finally{LabService.server=null;}
+        }
+    }
+    @Test public void homeIntroWaitsForRealShelfAndOnlyRemindsInForegroundOnce()throws Exception{
+        try(org.robolectric.android.controller.ActivityController<MainActivity> c=Robolectric.buildActivity(MainActivity.class).setup()){
+            MainActivity a=c.get();Studio s=a.studio;await(()->s.ready);
+            c.windowFocusChanged(true);
+            try(LabServer web=new LabServer(null,a.db,obj(),0,true,s.lib)){
+                LabService.server=web;
+                Portal p=web.portal=new Portal(web,a.db,"127.0.0.2",0,new Portal.Config(0,4));
+                web.hub.onOpened=(addr,port,home)->ConnectionGuide.confirm(s.options,addr,port,home);
+                String intro="第一次连接 Switch 2？查看引导";
+                s.tab("home");tap(s,intro);tap(s,"退出向导，返回首页");
+                int count=ShadowToast.shownToastCount();
+                ConnectionGuide.confirm(s.options,p.address,p.port+1,true);s.tick();
+                assertFalse(s.services.wizard.known());
+                web.hub.arrival("key","pad",p.address,p.port);web.hub.landing("key","page-1","pad","test");
+                String id=web.hub.request("pad",obj("op","join","run",1)).getString("id");
+                web.hub.request("pad",obj("op","poll","id",id,"poll",1,"scene","novel","busy",true,"visible",true));
+                assertTrue(s.services.wizard.known());assertFalse(s.services.wizard.hasSeenHome());
+                s.redraw();s.tick();assertEquals(View.VISIBLE,find(s.content,intro).getVisibility());
+                web.hub.request("pad",obj("op","poll","id",id,"poll",2,"scene","home","visible",false));
+                web.hub.request("pad",obj("op","poll","id",id,"poll",3,"scene","home","busy",true,"visible",true));
+                s.tick();assertEquals(View.VISIBLE,find(s.content,intro).getVisibility());
+                c.windowFocusChanged(false);c.pause();
+                web.hub.request("pad",obj("op","poll","id",id,"poll",4,"scene","home","visible",true));
+                assertTrue(s.services.wizard.hasSeenHome());s.tick();
+                assertEquals(count,ShadowToast.shownToastCount());
+                c.resume();c.windowFocusChanged(true);s.tick();
+                assertEquals(View.GONE,find(s.content,intro).getVisibility());
+                assertEquals("以后可在「服务 → 连接向导」重新查看教程",ShadowToast.getTextOfLatestToast());
+                ConnectionGuide.confirm(s.options,p.address,p.port,true);
+                web.hub.request("pad",obj("op","leave","id",id));s.tick();s.tab("home");
+                assertNull(find(s.content,intro));assertEquals(count+1,ShadowToast.shownToastCount());
+                s.tab("service");tap(s,"连接向导");expectEndpoint(s,p);
+            }finally{LabService.server=null;}
+        }
+    }
+    @Test public void priorConfirmedInstallSkipsIntroAndReminder()throws Exception{
+        try(org.robolectric.android.controller.ActivityController<MainActivity> c=Robolectric.buildActivity(MainActivity.class).setup()){
+            Studio s=c.get().studio;await(()->s.ready);c.windowFocusChanged(true);
+            s.options.edit().putBoolean("confirmedShelf",true).apply();
+            int count=ShadowToast.shownToastCount();
+            s.tab("home");assertNull(find(s.content,"第一次连接 Switch 2？查看引导"));
+            ConnectionGuide.remember(s.options,IP,8888,true);s.tick();
+            assertEquals(count,ShadowToast.shownToastCount());
+            s.tab("service");tap(s,"连接向导");expectStep(s,"手机热点");
         }
     }
     @Test public void upgradeSkipsRetiredSourcesWithoutTouchingUsersBooksOrHistory()throws Exception{

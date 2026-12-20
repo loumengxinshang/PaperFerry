@@ -11,14 +11,15 @@ import java.util.*;
 /** A phone-only, non-modal walk-through. Opening or leaving it never toggles the service. */
 final class ConnectionGuide extends Ui {
     private static final String SEEN="confirmedShelf", IP="confirmedGateway", PORT="confirmedProxyPort";
+    private static final String HOME="guideHomeShown", REMINDER="guideReminderPending";
     private enum Page {
-        FIRST, MULTI, MISSING, READY, STARTING, FORM, ROUTE, WAIT, CHECK, HELP, UNAVAILABLE, WINDOW, DONE, END
+        FIRST, MULTI, MISSING, READY, STARTING, FORM, ROUTE, CHECK, HELP, UNAVAILABLE, WINDOW, DONE, END
     }
     private final Services services;
     private final Studio host;
     private final SharedPreferences prefs;
     private Page page, origin=Page.FIRST;
-    private boolean prior,keepAwake,checking,passed,slow;
+    private boolean prior,expanded,checking,passed,slow;
     private int port,ticket,displayed=-1,failed=-1;
     private String address="",failure="";
     private long since,round;
@@ -40,11 +41,29 @@ final class ConnectionGuide extends Ui {
     ConnectionGuide(Services services){
         super(services.main);this.services=services;host=services.host;prefs=services.options;
     }
-    static void remember(SharedPreferences prefs,String address,int port){
+    static void confirm(SharedPreferences prefs,String address,int port,boolean home){
+        Portal p=running();
+        if(p!=null&&address.equals(p.address)&&port==p.port)remember(prefs,address,port,home);
+    }
+    private static boolean hasSeenHome(SharedPreferences prefs){
+        // Older versions stored a single confirmation. Do not re-onboard those users.
+        return prefs.getBoolean(HOME,prefs.getBoolean(SEEN,false));
+    }
+    static synchronized void remember(SharedPreferences prefs,String address,int port,boolean home){
         if(address.isEmpty()||"127.0.0.1".equals(address)||port<=0)return;
-        prefs.edit().putBoolean(SEEN,true).putString(IP,address).putInt(PORT,port).apply();
+        boolean seen=hasSeenHome(prefs);
+        SharedPreferences.Editor edit=prefs.edit().putBoolean(SEEN,true).putBoolean(HOME,seen||home)
+            .putString(IP,address).putInt(PORT,port);
+        if(home&&!seen)edit.putBoolean(REMINDER,true);
+        edit.apply();
     }
     boolean known(){return prefs.getBoolean(SEEN,false);}
+    boolean hasSeenHome(){return hasSeenHome(prefs);}
+    void showReminder(){
+        if(paused||!host.ready||!a.hasWindowFocus()||!prefs.getBoolean(REMINDER,false))return;
+        host.main.toast("以后可在「服务 → 连接向导」重新查看教程");
+        prefs.edit().remove(REMINDER).apply();
+    }
     private boolean active(){return live()&&host.ready&&host.page.equals("guide")&&page!=null;}
     private ReaderHub.Client connected(boolean includeHidden){
         Portal p=running();
@@ -68,7 +87,7 @@ final class ConnectionGuide extends Ui {
         if(page==null)return;
         observe(null);ui.removeCallbacks(pulse);
         host.content.setKeepScreenOn(false);
-        ++ticket;page=null;shownProxy=null;body=footer=null;before=null;checking=keepAwake=passed=slow=false;
+        ++ticket;page=null;shownProxy=null;body=footer=null;before=null;checking=expanded=passed=slow=false;
         address=failure="";displayed=failed=-1;origin=Page.FIRST;
     }
     void save(Bundle b){
@@ -77,14 +96,16 @@ final class ConnectionGuide extends Ui {
         Page main=base();
         b.putString("guidePage",main.name());b.putBoolean("guidePrior",prior);
         b.putString("guideAddress",address);b.putInt("guidePort",port);
-        b.putBoolean("guideLight",keepAwake);b.putStringArrayList("guideBefore",before);
+        b.putStringArrayList("guideBefore",before);
     }
     void restore(Bundle b){
         if(b==null||!b.containsKey("guidePage"))return;
         prior=known()&&b.getBoolean("guidePrior");
         address=b.getString("guideAddress","");port=b.getInt("guidePort");
-        keepAwake=b.getBoolean("guideLight");before=b.getStringArrayList("guideBefore");
-        page=Page.valueOf(b.getString("guidePage"));choices=gateways(Services.addresses());
+        before=b.getStringArrayList("guideBefore");
+        String saved=b.getString("guidePage");
+        page="WAIT".equals(saved)?Page.FORM:Page.valueOf(saved);
+        choices=gateways(Services.addresses());
         if(page==Page.STARTING)page=running()==null?Page.READY:Page.FORM;
         if(page==Page.READY&&!choices.containsKey(address))page=Page.MULTI;
         if(page==Page.MULTI&&choices.isEmpty())page=Page.MISSING;
@@ -111,7 +132,6 @@ final class ConnectionGuide extends Ui {
             case UNAVAILABLE:case WINDOW:go(Page.HELP);break;
             case HELP:case ROUTE:case CHECK:go(origin);break;
             case END:go(Page.DONE);break;
-            case WAIT:go(Page.FORM);break;
             case MISSING:case READY:case MULTI:go(Page.FIRST);break;
             default:return false;
         }
@@ -121,7 +141,7 @@ final class ConnectionGuide extends Ui {
         if(!active())return;
         if(checking&&next!=Page.CHECK){++ticket;checking=false;}
         if(next==Page.HELP||next==Page.ROUTE||next==Page.CHECK)origin=base();
-        page=next;since=SystemClock.elapsedRealtime();displayed=failed=-1;slow=false;
+        page=next;since=SystemClock.elapsedRealtime();failed=-1;slow=expanded=false;
         host.draw(false,0);
     }
     private void openForm(){
@@ -129,36 +149,32 @@ final class ConnectionGuide extends Ui {
         if(p==null){detect();return;}
         address=p.address;port=p.port;go(Page.FORM);
     }
-    private void waiting(){
-        Portal p=running();
-        if(p==null){detect();return;}
-        address=p.address;port=p.port;
-        go(online()?Page.DONE:Page.WAIT);
-    }
     void show(){
         theme();
         shownProxy=running();
         if(page==null){
             prior=known();since=SystemClock.elapsedRealtime();
-            page=online()?Page.DONE:shownProxy!=null?Page.FORM:Page.FIRST;
+            page=shownProxy!=null?Page.FORM:Page.FIRST;
+            // Reopening the guide while connected should still show the tutorial.
+            if(hasSeenHome()&&online()){origin=Page.DONE;page=Page.ROUTE;}
         }
         // Keep the proposed address separate from the address the console must enter.
-        if(shownProxy!=null&&(page==Page.FORM||page==Page.WAIT||page==Page.DONE)){
-            if(page==Page.WAIT&&!bound())page=Page.FORM;
+        if(shownProxy!=null&&(page==Page.FORM||page==Page.DONE)){
             address=shownProxy.address;port=shownProxy.port;
         }
         if(!paused)observe(Services.hub());
         if(before!=null&&returned&&!paused)ui.post(()->{if(active()&&before!=null)detect();});
         if(page==Page.UNAVAILABLE&&!reconnect())page=Page.HELP;
         if(page==Page.DONE&&!recent()){
-            prior=known();page=bound()?Page.WAIT:Page.FIRST;
+            prior=known();page=bound()?Page.FORM:Page.FIRST;
         }
-        if(page==Page.FORM||page==Page.WAIT){
+        if(page==Page.FORM){
             if(online())page=Page.DONE;
             else if(!bound()){page=Page.CHECK;origin=Page.FIRST;passed=false;failure="服务或热点地址有变化，请重新核对。";}
         }
-        host.content.setKeepScreenOn(page==Page.FORM&&keepAwake);
         header();
+        int start=host.content.getChildCount(),previous=displayed;
+        displayed=-1;
         switch(page){
             case FIRST:first();break;
             case MULTI:multiple();break;
@@ -167,13 +183,16 @@ final class ConnectionGuide extends Ui {
             case STARTING:starting();break;
             case FORM:form();break;
             case ROUTE:route();break;
-            case WAIT:progress();break;
             case CHECK:report();break;
             case HELP:help();break;
             case UNAVAILABLE:recovery();break;
             case WINDOW:window();break;
             case DONE:done();break;
             case END:end();break;
+        }
+        host.content.setKeepScreenOn(page==Page.FORM&&displayed==0);
+        if(previous>=0&&previous!=displayed&&(page==Page.FORM||page==Page.DONE)){
+            for(int i=start;i<host.content.getChildCount();i++)animate(host.content.getChildAt(i));
         }
     }
     private void header(){
@@ -189,7 +208,7 @@ final class ConnectionGuide extends Ui {
         Page main=base();
         int current=0;
         if(main==Page.DONE&&recent())current=2;
-        else if(main==Page.FORM||main==Page.WAIT||page==Page.ROUTE||
+        else if(main==Page.FORM||page==Page.ROUTE||
                 (page==Page.CHECK||page==Page.WINDOW||page==Page.UNAVAILABLE)&&shownProxy!=null)current=1;
         LinearLayout rail=group(host.content,true,20);
         String[] steps={"手机热点","主机设置","进入书架"};
@@ -383,17 +402,13 @@ final class ConnectionGuide extends Ui {
         field("端口",String.valueOf(actualPort),true,known()&&actualPort!=prefs.getInt(PORT,actualPort));
     }
     private void form(){
-        ReaderHub.Link l=link();displayed=phase(l);round=l==null?0:l.round;
-        title("在主机上填写代理","互联网设置 → 选中手机热点 → 更改设置 → 代理服务器设置");
+        ReaderHub.Link l=link();
+        displayed=phase(l);round=l==null?0:l.round;failed=l==null?-1:l.failed;
+        if(displayed>0){progress();return;}
+        title("在主机上填写代理","互联网设置 → 手机热点 → 更改设置");
         field("代理服务器设置","开启",false,true);pair();field("自动验证","关闭",false,true);
         if(differentIp()||differentPort())label(host.content,"只需更新标出的"+(differentIp()?(differentPort()?"服务器和端口":"服务器"):"端口")+"。",14,accent,true);
-        hint("IP 和 DNS 保持自动。记下原设置，填好后保存，再选「连接到此网络」。");
-        CheckBox keep=new CheckBox(a);keep.setChecked(keepAwake);keep.setText("填写时保持手机亮屏");
-        keep.setTextSize(14);keep.setTextColor(muted);keep.setMinHeight(dp(44));
-        keep.setOnCheckedChangeListener((button,on)->{keepAwake=on;host.content.setKeepScreenOn(on);});
-        host.content.addView(keep,params(F,W,0));
-        link(host.content,"服务器与主机网关不一致？重新选择",this::choose);
-        primary("查看连接进度",this::waiting);
+        hint("保存后，在主机上选择「连接到此网络」。");
         secondary("找不到这个页面",()->go(Page.ROUTE));
     }
     private void route(){
@@ -403,9 +418,14 @@ final class ConnectionGuide extends Ui {
         step(3,"向下找到「代理服务器设置」。",0);
         GuidePicture.add(this,host.content,shownProxy);
         if(shownProxy!=null){body=tile(host.content);pair();}
-        hint("只修改这个热点的设置。");
-        primary(running()!=null?"查看需要填写的值":"检查热点地址",this::openForm);
-        secondary("返回上一步",host::back);
+        if(origin==Page.DONE&&recent()){
+            hint("开启代理，填入服务器和端口，关闭自动验证。保存后选「连接到此网络」，出现验证提示时点 OK。");
+            primary("完成",()->host.tab("home"));
+        }else{
+            hint("只修改这个热点的设置。");
+            primary(running()!=null?"查看需要填写的值":"检查热点地址",this::openForm);
+            secondary("返回上一步",host::back);
+        }
     }
 
     private ReaderHub.Link link(){
@@ -432,18 +452,17 @@ final class ConnectionGuide extends Ui {
             return;
         }
         Portal current=running();
-        if(page==Page.DONE&&!recent()){
+        if((page==Page.DONE||page==Page.ROUTE&&origin==Page.DONE)&&!recent()){
             prior=known();
             if(current==null)go(Page.FIRST);
-            else if(current!=shownProxy)openForm();
-            else waiting();
+            else openForm();
             return;
         }
         if(current!=shownProxy){
-            if(current!=null&&(page==Page.FORM||page==Page.WAIT)){openForm();return;}
+            if(current!=null&&page==Page.FORM){openForm();return;}
             if(page==Page.ROUTE||page==Page.WINDOW||page==Page.DONE){host.redraw();return;}
         }
-        if(page!=Page.FORM&&page!=Page.WAIT&&page!=Page.CHECK)return;
+        if(page!=Page.FORM&&page!=Page.CHECK)return;
         if(online()){go(Page.DONE);return;}
         if(!bound()){
             if(page!=Page.CHECK||passed){
@@ -453,37 +472,27 @@ final class ConnectionGuide extends Ui {
         }
         if(page==Page.CHECK)return;
         ReaderHub.Link l=link();int progress=phase(l);
-        if(page==Page.FORM){
-            if(progress>0&&(l.round!=round||progress>displayed))go(Page.WAIT);
-            return;
-        }
         if(l==null)return;
         if(progress!=displayed||l.failed!=failed||l.round!=round){
+            if(progress==0||l.round!=round)expanded=false;
             since=now;slow=false;host.draw(false,0);
-        }else if(!slow&&now-since>=15000){slow=true;host.redraw();}
+        }else if(progress>0&&!slow&&now-since>=15000){slow=true;host.redraw();}
     }
     private void progress(){
-        ReaderHub.Link l=link();
-        displayed=phase(l);round=l==null?0:l.round;failed=l==null?-1:l.failed;
-        String[] names={"手机已就绪，等待主机","已收到主机请求","请在主机上点 OK","正在打开书架"};
-        String[] descriptions={"在主机上选择「连接到此网络」。","保持热点开启，稍等一下。",
-            "出现需要验证的提示时，请点 OK，打开登录窗口。","手机已发送页面，等主机显示完成。"};
-        String[] tasks={"收到主机请求","手机已回复","书架页面已发送","主机页面已打开"};
-        String[] active={"等待主机请求","手机正在回复","等待主机打开书架","等待页面回报在线"};
-        title(names[displayed],descriptions[displayed]);
-        pair();
+        String[] names={"已收到主机请求","请在主机上点 OK","正在打开书架"};
+        String[] tasks={"收到主机请求","手机回复","发送书架页面","主机显示书架"};
+        label(host.content,names[displayed-1],width()<360?21:23,fg,true);
+        if(expanded){body=tile(host.content);pair();}
         body=tile(host.content);
-        for(int i=0;i<4;i++)step(i+1,i==displayed?active[i]:tasks[i],i<displayed?2:i==displayed?1:0);
+        for(int i=0;i<tasks.length;i++)step(i+1,tasks[i],i<displayed?2:i==displayed?1:0);
         if(slow||failed>=0){
-            String[] advice={"还没有主机请求。先检查手机服务，再核对主机上的服务器和端口。",
-                "回复尚未完成。请保持热点开启，在主机上重新连接。",
-                "手机已回复。请确认主机上是否出现需要验证的提示，点 OK 后继续。",
-                "暂未收到页面回报。请保持主机窗口可见，空白时可关闭窗口再重连。"};
-            label(host.content,advice[displayed],14,alert,false);
-        }else hint(displayed==0?"已点过连接还没反应？先检查手机服务。":"手机会自动更新进度。");
-        if(displayed==0||slow||failed>=0)primary("运行手机自检",()->inspect(false));
-        else primary("查看排查方法",()->go(Page.HELP));
-        secondary("返回填写页",this::openForm);
+            String[] advice={"请保持热点开启，在主机上重新连接。",
+                "没有看到验证提示？请检查主机连接的热点和代理设置。",
+                "请保持主机窗口可见，空白时可关闭窗口再重连。"};
+            label(host.content,advice[displayed-1],14,alert,false);
+            primary("运行手机自检",()->inspect(false));
+        }
+        secondary(expanded?"收起代理设置":"查看代理设置",()->{expanded=!expanded;host.redraw();});
     }
     private void report(){
         if(checking){
@@ -494,8 +503,7 @@ final class ConnectionGuide extends Ui {
             title(phase(link())==0?"手机正常，还没收到主机请求":"手机服务正常","请在主机上确认连的是手机热点，再核对下面两项。");
             field("本机网页","有响应",false,true);field("代理服务","运行中",false,true);pair();
             hint("两项都一致？保存后重新点「连接到此网络」。手机自检无法确认主机上的输入。");
-            primary("回到连接进度",this::waiting);
-            secondary("查看完整填写页",this::openForm);
+            primary("返回主机设置",this::openForm);
         }else{
             title("检查手机服务","本机检查未通过，先解决下面的问题。");
             step(1,failure.isEmpty()?"代理地址待核对，请重新检测。":failure,1);
@@ -508,7 +516,7 @@ final class ConnectionGuide extends Ui {
         title("主机上看到了什么？","选最接近的一项。");
         option("保存后没有出现登录提示",()->inspect(false));
         if(reconnect()){
-            option("刚打开就提示「无法使用该功能」",()->{if(reconnect())go(Page.UNAVAILABLE);else waiting();});
+            option("刚打开就提示「无法使用该功能」",()->{if(reconnect())go(Page.UNAVAILABLE);else openForm();});
             option("读了约 20 分钟，窗口关了",()->go(Page.WINDOW));
         }
         option("主机的网关和手机对不上",this::choose);
@@ -543,21 +551,18 @@ final class ConnectionGuide extends Ui {
         step(1,"在主机上选择原热点，点「连接到此网络」。",1);
         step(2,"出现登录提示后点 OK。",0);
         hint("能匹配时会回到原页，否则点「继续阅读」。");
-        if(same)primary("查看重连进度",this::waiting);
-        else primary("检查代理设置",this::openForm);
+        primary("返回主机设置",this::openForm);
         secondary("地址变了",this::choose);
     }
     private void done(){
         TextView check=label(host.content,"✓",32,accent,true);
         check.setGravity(Gravity.CENTER);check.setBackground(round(tint,32));
-        check.setLayoutParams(params(dp(64),dp(64),15));
-        title("已连接到 Switch 2","阅读期间，请保持手机热点和阅读服务开启。");
-        ReaderHub.Client c=connected(true);
-        boolean reading=c!=null&&(c.scene.equals("novel")||c.scene.equals("read")||c.scene.equals("menu"));
-        field("主机页面",reading?"阅读中":"书架已打开",false,true);
-        field("阅读服务","运行中",false,true);pair();
-        primary("完成",()->host.tab("service"));
-        hint("读完后请关闭手机服务，并恢复这个热点原来的代理设置。");
+        LinearLayout.LayoutParams mark=params(dp(64),dp(64),15);
+        mark.gravity=Gravity.CENTER_HORIZONTAL;
+        check.setLayoutParams(mark);
+        TextView success=label(host.content,"已连接到 Switch 2",22,fg,true);
+        success.setGravity(Gravity.CENTER);
+        primary("完成",()->host.tab("home"));
         secondary("如何结束连接",()->go(Page.END));
     }
     private void end(){

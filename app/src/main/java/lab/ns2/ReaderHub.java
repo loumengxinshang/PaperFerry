@@ -34,7 +34,7 @@ final class ReaderHub implements Closeable {
     }
     volatile Link link=new Link(0,0,-1,0,0);
     volatile Runnable linkChanged;
-    interface OnOpened { void opened(String address,int port); }
+    interface OnOpened { void opened(String address,int port,boolean home); }
     volatile OnOpened onOpened;
     // Keep the actual endpoint of this one-time portal entry, even across a rebind.
     static final class Arrival {
@@ -160,7 +160,7 @@ final class ReaderHub implements Closeable {
         final String ip;
         String identity="";
         Arrival origin;
-        boolean opened;
+        boolean opened,homeShown;
         volatile long touched;
         volatile long lastPoll;
         long lastAnchor;
@@ -382,11 +382,14 @@ final class ReaderHub implements Closeable {
         String scene=c.scene;
         // A successful ping, redirect, direct browser visit or background tab is insufficient.
         // The novel surface reports busy to disable comic remote controls.
-        if(!c.opened&&c.origin!=null&&data.optBoolean("visible",false)&&(!c.busy||scene.equals("novel"))&&
-                scene.equals(data.optString("scene"))&&c.ready(c.touched)){
+        // A restored reader can reach the shelf later in the same document.
+        boolean home=scene.equals("home");
+        if((!c.opened||home&&!c.homeShown)&&c.origin!=null&&data.optBoolean("visible",false)&&
+                (!c.busy||scene.equals("novel"))&&scene.equals(data.optString("scene"))&&c.ready(c.touched)){
             c.opened=true;
+            c.homeShown|=home;
             OnOpened callback=onOpened;
-            if(callback!=null)callback.opened(c.origin.address,c.origin.port);
+            if(callback!=null)callback.opened(c.origin.address,c.origin.port,home);
         }
         library.heartbeat(c.reader.id,"ns",c.reader.frame.optString("book"),
                 c.visible&&scene.equals("read")&&!c.dialog&&!data.optBoolean("resync"),

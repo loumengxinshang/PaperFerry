@@ -146,7 +146,7 @@ final class Services extends Ui {
             new int[][]{{android.R.attr.state_checked},{}},new int[]{mix(accent,this.card,.58f),mix(muted,this.card,.6f)}));
         compactPower.setOnClickListener(v->power());
         row.addView(compactPower,new LinearLayout.LayoutParams(dp(48),dp(48)));
-        if(!wizard.known())introduction=link(card,"第一次连接 Switch 2？查看引导",()->host.go("guide"));
+        if(!wizard.hasSeenHome())introduction=link(card,"第一次连接 Switch 2？查看引导",()->host.go("guide"));
         else{
             reconnect=link(card,"检查连接",()->host.go("guide"));
             reconnect.setVisibility(View.GONE);
@@ -251,8 +251,9 @@ final class Services extends Ui {
     }
     void tick(){
         if(!live())return;
+        if(introduction!=null&&wizard.hasSeenHome())introduction.setVisibility(View.GONE);
+        wizard.showReminder();
         if(host.page.equals("guide")){wizard.tick();return;}
-        if(introduction!=null&&wizard.known())introduction.setVisibility(View.GONE);
         LabServer web=LabService.server;
         ReaderHub hub=web==null?null:web.hub;
         List<ReaderHub.Client> clients=hub==null||toggle==null&&remoteState==null?Collections.emptyList():hub.targets();
