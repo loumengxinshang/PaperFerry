@@ -8,8 +8,6 @@ import android.view.View;
 import android.widget.*;
 import java.util.*;
 
-import static lab.ns2.Records.obj;
-
 /** A phone-only, non-modal walk-through. Opening or leaving it never toggles the service. */
 final class ConnectionGuide extends Ui {
     private static final String SEEN="confirmedShelf", IP="confirmedGateway", PORT="confirmedProxyPort";
@@ -20,7 +18,7 @@ final class ConnectionGuide extends Ui {
     private final Studio host;
     private final SharedPreferences prefs;
     private Page page, origin=Page.FIRST;
-    private boolean prior,keepAwake,checking,passed,slow,installing;
+    private boolean prior,keepAwake,checking,passed,slow;
     private int port,ticket,displayed=-1,failed=-1;
     private String address="",failure="";
     private long since,round;
@@ -523,36 +521,16 @@ final class ConnectionGuide extends Ui {
         TextView check=label(host.content,"✓",32,accent,true);
         check.setGravity(Gravity.CENTER);check.setBackground(round(tint,32));
         check.setLayoutParams(params(dp(64),dp(64),15));
-        boolean empty=host.books.isEmpty()&&!host.lib.requiresIndexRecovery();
-        title("已连接到 Switch 2",empty?"你的书架还是空的。可以先体验翻页。":"现在就可以在主机上选书了。");
+        title("已连接到 Switch 2","阅读期间，请保持手机热点和阅读服务开启。");
         ReaderHub hub=Services.hub();String state="书架已打开";
         if(hub!=null)for(ReaderHub.Client c:hub.targets())if(c.opened){
             if(c.scene.equals("novel")||c.scene.equals("read")||c.scene.equals("menu"))state="阅读中";
             break;
         }
         field("主机页面",state,false,true);field("阅读服务","运行中",false,true);
-        if(empty){
-            option("试读漫画《纸船》",()->sample(false));
-            option("导入自己的书",host::importFolder);
-            hint("试读会把所选示例加入手机书库，可在「书库管理」移除。");
-            primary("试读小说《晚渡》",()->sample(true));
-            link(host.content,"先跳过，完成连接",()->host.tab("service"));
-        }else primary("完成",()->host.tab("service"));
+        primary("完成",()->host.tab("service"));
         hint("读完后请关闭手机服务，并恢复这个热点原来的代理设置。");
         secondary("如何结束连接",()->go(Page.END));
-    }
-    private void sample(boolean novel){
-        if(installing)return;
-        installing=true;
-        String[] volume={""};
-        store.submit(()->volume[0]=GuideSamples.add(host.lib,novel),error->{
-            installing=false;
-            if(!live())return;
-            if(!error.isEmpty()){toast(error);return;}
-            host.reload();
-            if(active()&&page==Page.DONE&&online())services.push(obj("vol",volume[0],"page",1));
-            else toast("示例已加入书架，连接后即可阅读");
-        });
     }
     private void end(){
         title("结束本次阅读","确认阅读位置已保存后，再关闭服务。");

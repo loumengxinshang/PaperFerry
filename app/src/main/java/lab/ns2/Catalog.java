@@ -459,9 +459,18 @@ final class Catalog {
         for(Source s:sources)list.put(s.json());
         return list;
     }
+    // Build 29 indexed two virtual sources. Ignore only their exact IDs,
+    // including when reading an old backup. Real books can have the same title.
+    private static final String OLD_TEXT="paperferry:evening-v1",OLD_PICTURES="paperferry:boat-v1";
+    private static final String OLD_TEXT_VOL=key(OLD_TEXT+"/1"),OLD_PICTURE_VOL=key("pictures:"+key(OLD_PICTURES));
+    static boolean retiredVolume(String id){return OLD_TEXT_VOL.equals(id)||OLD_PICTURE_VOL.equals(id);}
     static Catalog parse(JSONArray a)throws JSONException{
         List<Source> list=new ArrayList<>();
-        for(int i=0;i<a.length();i++)list.add(new Source(a.getJSONObject(i)));
+        for(int i=0;i<a.length();i++){
+            JSONObject row=a.getJSONObject(i);
+            String tree=row.getString("tree");
+            if(!OLD_TEXT.equals(tree)&&!OLD_PICTURES.equals(tree))list.add(new Source(row));
+        }
         return new Catalog(list);
     }
 }

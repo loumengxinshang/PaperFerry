@@ -162,12 +162,18 @@ public class GuideTest {
                 assertFalse(s.services.wizard.known());
                 web.hub.request("127.0.0.1",obj("op","poll","id",id,"poll",1,"scene","home","visible",true));
                 s.tick();assertTrue(s.services.wizard.known());assertNotNull(find(s.content,"已连接到 Switch 2"));
-                assertNotNull(find(s.bar,"试读小说《晚渡》"));assertNotNull(find(s.content,"试读漫画《纸船》"));
+                assertNotNull(find(s.bar,"完成"));
+                assertFalse(text(s.root).contains("试读"));
+                assertNull(find(s.content,"导入自己的书"));
+                assertNull(find(s.content,"先跳过，完成连接"));
                 assertTrue(s.lib.index.sources.isEmpty());
                 web.hub.request("127.0.0.1",obj("op","poll","id",id,"poll",2,"scene","home","visible",false));
                 s.tick();tap(s,"遇到问题");clean(s);tap(s,"回到刚才的步骤");clean(s);
                 web.hub.request("127.0.0.1",obj("op","poll","id",id,"poll",3,"scene","home","visible",true));
                 s.tick();assertNotNull(find(s.content,"已连接到 Switch 2"));
+                tap(s,"完成");assertEquals("service",s.page);
+                assertTrue(s.lib.index.sources.isEmpty());assertTrue(web.hub.portalOnline());
+                tap(s,"连接向导");clean(s);
                 web.hub.request("127.0.0.1",obj("op","leave","id",id));s.tick();
                 clean(s);tap(s,"遇到问题");assertNotNull(find(s.content,LOCKED));
                 assertFalse(text(s.root).contains("eShop"));tap(s,LOCKED);
@@ -176,22 +182,36 @@ public class GuideTest {
             }finally{LabService.server=null;}
         }
     }
-    @Test public void optionalSamplesUseNormalReaderAndRemoveIndependently()throws Exception{
-        File root=Files.createTempDirectory("guideBooks").toFile();
+    @Test public void upgradeSkipsRetiredSourcesWithoutTouchingUsersBooksOrHistory()throws Exception{
+        File root=Files.createTempDirectory("guideUpgrade").toFile();
         AndroidEngine engine=new AndroidEngine(RuntimeEnvironment.getApplication().getContentResolver());
-        Library lib=new Library(root,engine);
-        String first=GuideSamples.add(lib,true),second=GuideSamples.add(lib,false);
-        assertEquals(second,GuideSamples.add(lib,false));assertEquals(2,lib.index.books.size());
-        Catalog.Volume novel=lib.anyVolume(first),comic=lib.anyVolume(second);
-        try(Novel n=Novel.build(root,engine.text(novel),false,"自动")){
-            assertEquals(3,n.chapters.size());assertTrue(n.chapters.get(0).name.contains("慢一班的船"));
+        Library old=new Library(root,engine);
+        Catalog.Source real=new ImportTest.Files("晚渡.txt","纸船/01.jpg").scan("书库",Catalog.AUTO,old.index);
+        old.update(real);
+        assertEquals(2,old.index.books.size());
+        org.json.JSONObject positions=obj();
+        for(String tree:new String[]{"paperferry:evening-v1","paperferry:boat-v1"}){
+            boolean novel=tree.contains("evening");
+            Catalog.Source source=new Catalog.Source(tree,novel?"晚渡":"纸船","book");
+            String uri=tree+"/1";
+            Catalog.Entry e=new Catalog.Entry(Catalog.key(uri),uri,novel?"晚渡.txt":"01.jpg",100,1);
+            if(!novel){e.width=900;e.height=1260;}
+            e.classify(source,Collections.singletonList(Catalog.key(tree)));
+            source.files.add(e);old.update(source);
+            positions.put(e.vol,obj("vol",e.vol,"page",1));
         }
-        assertEquals(4,comic.pages.size());
-        assertTrue(engine.jpeg(comic,new Reading.Render(1,720,obj(),0,1)).length>0);
-        assertTrue(engine.jpeg(comic,new Reading.Render(4,480,obj(),.5,.95)).length>0);
-        assertFalse(GuideSamples.picture("paperferry:boat-v1/../secret"));
-        String tree=lib.index.sources.get(0).tree;
-        assertTrue(GuideSamples.source(tree));lib.remove(tree);
-        assertEquals(1,lib.index.sources.size());assertNotNull(lib.anyVolume(second));
+        positions.put("missing",obj("vol","missing","page",2));
+        File shelf=new File(root,"shelf.json");
+        byte[] records=obj("schema",1,"books",obj("history",obj("positions",positions))).toString().getBytes("UTF-8");
+        Files.write(shelf.toPath(),records);
+        Library now=new Library(root,engine);
+        assertFalse(now.requiresDataRecovery());assertFalse(now.requiresIndexRecovery());
+        assertEquals(1,now.index.sources.size());assertEquals(real.tree,now.index.sources.get(0).tree);
+        assertEquals(2,now.index.books.size());
+        for(Catalog.Entry entry:real.files)assertTrue(now.enabled(entry.book));
+        assertEquals(1,now.missing().size());assertEquals("missing",now.missing().get(0).getString("vol"));
+        assertArrayEquals(records,Files.readAllBytes(shelf.toPath()));
+        now.update(real);
+        assertEquals(1,now.read("index.json").getJSONArray("sources").length());
     }
 }

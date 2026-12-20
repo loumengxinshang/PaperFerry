@@ -536,8 +536,9 @@ final class Library {
             JSONObject r=object(books,id);if(r.optBoolean("removed"))continue;
             JSONObject positions=object(r,"positions");
             for(String volume:keys(positions)){
-                JSONObject point=copy(object(positions,volume));
                 Volume original=index.volumes.get(volume);
+                if(original==null&&Catalog.retiredVolume(volume))continue;
+                JSONObject point=copy(object(positions,volume));
                 if(original!=null){
                     if(original.pdf||original.ordinal(point.optString("image"),point.optInt("page"))>0)continue;
                     put(point,"missingImage",true);

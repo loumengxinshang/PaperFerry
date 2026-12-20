@@ -771,11 +771,6 @@ final class Studio extends Ui {
         for(Catalog.Source s:lib.index.sources){
             LinearLayout source=tile(content);
             label(source,s.title,17,fg,true);
-            if(GuideSamples.source(s.tree)){
-                setting(source,"移除试读示例","内置",()->confirm("移除《"+s.title+"》？","只移除此示例，保留阅读进度。","移除",
-                        ()->mutate(()->lib.remove(s.tree),null)));
-                continue;
-            }
             note(source,s.files.size()+" 个文件 · "+(s.scanned==0?"尚未完成":android.text.format.DateFormat.format("MM-dd HH:mm",s.scanned))+
                     " · "+modeName(s.mode));
             if(!s.issue.isEmpty())note(source,s.issue).setTextColor(alert);
