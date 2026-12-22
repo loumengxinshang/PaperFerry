@@ -151,6 +151,33 @@ public class ImportTest {
             Entry item=after.docs.get(original.doc);assertEquals(original.vol,item.vol);assertEquals(original.book,item.book);
         }
     }
+    private static ViewGroup bookCard(Studio s,String title){
+        View v=find(s.content,title);
+        assertNotNull(title,v);
+        while(!v.isClickable())v=(View)v.getParent();
+        return (ViewGroup)v;
+    }
+    @Test public void libraryShowsTheSameRowsForComicsTxtAndEpub()throws Exception{
+        try(org.robolectric.android.controller.ActivityController<MainActivity> c=Robolectric.buildActivity(MainActivity.class).setup()){
+            Studio s=c.get().studio;await(()->s.ready);
+            s.lib.update(new Files("风向.txt","海岛.epub","雪线/01.jpg").scan("书库",AUTO,s.lib.index));
+            s.reload();await(()->!s.loading&&s.books.size()==3);
+            s.tab("library");
+            for(boolean list:new boolean[]{false,true}){
+                if(list!=s.list)assertTrue(find(s.content,list?"切换列表":"切换网格").performClick());
+                for(JSONObject book:s.books){
+                    String title=Studio.title(book);
+                    ViewGroup card=bookCard(s,title);
+                    ViewGroup info=(ViewGroup)card.getChildAt(card.getChildCount()-1);
+                    assertEquals(title,list?2:1,info.getChildCount());
+                    assertEquals(title,((TextView)info.getChildAt(0)).getText().toString());
+                    if(list)assertEquals("未读",((TextView)info.getChildAt(1)).getText().toString());
+                }
+            }
+            assertTrue(bookCard(s,"海岛").performLongClick());
+            assertTrue(s.batch);assertEquals(1,s.selected.size());
+        }
+    }
     @Test public void phoneFolderOpensBooksAndFilePickerSharesIdentity()throws Exception{
         NovelFolder tree=Robolectric.buildContentProvider(NovelFolder.class).create(AUTH).get();
         ShadowContentResolver.registerProviderInternal(AUTH,tree);
@@ -165,8 +192,10 @@ public class ImportTest {
             await(()->!s.store.scanning.get()&&!s.loading&&s.books.size()==3);
             assertEquals(3,s.lib.view(false).getJSONArray("books").length());
             assertTrue(s.store.status,s.store.status.contains("EPUB 2 本"));
-            View start=find(s.content,"Book · 手机阅读");
-            assertNotNull(start);assertTrue(start.performClick());
+            assertNull(find(s.content,"Book · 手机阅读"));
+            assertTrue(bookCard(s,"Book").performClick());
+            await(()->s.page.equals("detail"));
+            assertTrue(find(s.content,"在手机上开始阅读").performClick());
             Intent launch=shadowOf(activity).getNextStartedActivity();
             assertEquals(NovelActivity.class.getName(),launch.getComponent().getClassName());
             String vol=launch.getStringExtra("vol");assertTrue(vol.matches("[0-9a-f]{32}"));
@@ -179,6 +208,7 @@ public class ImportTest {
                 assertEquals("EPUB",opened.getString("encoding"));
                 JSONObject block=phone.request(Records.obj("job","block","part",1,"token",opened.getString("token")));
                 assertTrue(block.getString("text").contains("测试正文"));
+                phone.request(Records.obj("job","save","token",opened.getString("token"),"part",1,"offset",2,"base",0));
             }
             try(org.robolectric.android.controller.ActivityController<NovelActivity> reader=
                     Robolectric.buildActivity(NovelActivity.class,launch).setup()){
@@ -197,6 +227,16 @@ public class ImportTest {
                 reader.resume();
                 assertTrue((reader.get().getWindow().getAttributes().flags&flag)!=0);
             }
+            assertTrue(s.back());await(()->s.page.equals("library"));
+            s.reload();await(()->!s.loading);
+            ViewGroup card=bookCard(s,"Book");
+            assertNull(find(card,"EPUB · 续读"));
+            assertTrue(card.performClick());
+            assertTrue(find(s.content,"在手机上继续阅读").performClick());
+            Intent resume=shadowOf(activity).getNextStartedActivity();
+            assertEquals(vol,resume.getStringExtra("vol"));
+            assertFalse(resume.getBooleanExtra("begin",true));
+            assertTrue(s.back());await(()->s.page.equals("library"));
             assertTrue(find(s.content,"打开小说文件").performClick());
             Intent picker=shadowOf(activity).getNextStartedActivityForResult().intent;
             assertEquals(Intent.ACTION_OPEN_DOCUMENT,picker.getAction());assertEquals("*/*",picker.getType());

@@ -558,15 +558,7 @@ final class Studio extends Ui {
             LinearLayout info=group(cell,false,0);if(list)flex(info);
             TextView label=line(info,(chosen?"✓  ":"")+title(b),list?16:14,chosen?accent:fg);
             if(chosen){label.setBackground(round(tint,9));padding(label,4,3);}
-            if(list)progressText.put(id(b),note(info,last(b).length()>0?description(last(b)):b.optBoolean("novel")?"小说 · 未读":"未读"));
-            if(!batch&&b.optBoolean("novel")){
-                JSONObject ed=rows(array(b,"editions")).get(0);
-                JSONObject volume=rows(array(ed,"volumes")).get(0);
-                TextView readNow=link(info,ed.optString("name")+(last(b).has("vol")?" · 续读":" · 阅读"),
-                    ()->read(obj("vol",id(volume))));
-                readNow.setContentDescription(title(b)+" · 手机阅读");
-                readNow.setEnabled(volume.optBoolean("available"));
-            }
+            if(list)progressText.put(id(b),note(info,last(b).length()>0?description(last(b)):"未读"));
             click(cell,()->{
                 if(!batch){open(b);return;}
                 if(!selected.remove(id(b)))selected.add(id(b));displayBooks();
