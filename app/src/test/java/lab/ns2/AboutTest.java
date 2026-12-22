@@ -1,14 +1,14 @@
 package lab.ns2;
 
 import android.app.AlertDialog;
-import android.app.Dialog;
 import android.content.ClipData;
 import android.content.ClipboardManager;
 import android.content.Intent;
 import android.net.Uri;
 import android.os.Looper;
-import android.view.Gravity;
 import android.view.View;
+import android.widget.LinearLayout;
+import android.widget.TextView;
 import org.junit.After;
 import org.junit.Before;
 import org.junit.Test;
@@ -80,40 +80,56 @@ public class AboutTest {
         assertTrue(ui.back());assertEquals("settings",ui.page);
     }
 
-    @Test public void repositoryLongPressCopiesOnlyAndAllDestinationsAreExact(){
-        assertTrue(button(ui.content,"GitHub").performLongClick());
+    @Test public void repositoryAndHelpOnlyCopyTheirExactUrls(){
+        assertFalse(find(ui.content,"GitHub").isClickable());
+        tap(ui.content,"复制GitHub 仓库地址");
         assertEquals(GITHUB,clip());assertNull(next());
-        tap(ui.content,"GitHub");opened(GITHUB);
-        tap(ui.content,"使用教程");opened(GITHUB+"/blob/main/docs/使用指南.md");
-        tap(ui.content,"更新记录");opened(GITHUB+"/releases");
-        tap(ui.content,"问题反馈");opened(GITHUB+"/issues");
+        tap(ui.content,"使用教程");
+        assertEquals(GITHUB+"/blob/main/docs/使用指南.md",clip());assertNull(next());
+        tap(ui.content,"更新记录");
+        assertEquals(GITHUB+"/releases",clip());assertNull(next());
+        tap(ui.content,"问题反馈");
+        assertEquals(GITHUB+"/issues",clip());assertNull(next());
         assertEquals("about",ui.page);
         tap(ui.content,"返回");assertEquals("settings",ui.page);
     }
 
-    private Dialog pan(){
-        tap(ui.content,"百度网盘");
-        Dialog sheet=ShadowDialog.getLatestDialog();
-        assertTrue(sheet.isShowing());assertNull(next());
-        assertEquals(Gravity.BOTTOM,sheet.getWindow().getAttributes().gravity&Gravity.VERTICAL_GRAVITY_MASK);
-        assertNotNull(find(sheet.getWindow().getDecorView(),"m9ax"));
-        return sheet;
+    private void assertAddress(String url,String action){
+        TextView text=(TextView)find(ui.content,url);
+        assertNotNull(text);assertFalse(text.isClickable());
+        assertEquals(0,text.getUrls().length);
+        assertNull(text.getEllipsize());
+        LinearLayout row=(LinearLayout)text.getParent();
+        TextView copy=(TextView)button(row,action);
+        assertEquals("复制",copy.getText().toString());
+        assertSame(row,copy.getParent());
+        row.measure(View.MeasureSpec.makeMeasureSpec(ui.dp(248),View.MeasureSpec.EXACTLY),
+                View.MeasureSpec.makeMeasureSpec(0,View.MeasureSpec.UNSPECIFIED));
+        row.layout(0,0,row.getMeasuredWidth(),row.getMeasuredHeight());
+        assertTrue(text.getWidth()>0);
+        assertTrue(copy.getLeft()>text.getRight());
+        assertTrue(copy.getRight()<=row.getWidth());
+        assertTrue(copy.getHeight()>=ui.dp(48));
+        assertTrue(copy.getWidth()>=ui.dp(48));
+        assertEquals(url.length(),text.getLayout().getLineEnd(text.getLineCount()-1));
     }
 
     @Test @Config(qualifiers="w320dp-h568dp-night")
-    public void bottomSheetOffersIndependentCopyAndOpen(){
-        Dialog sheet=pan();
-        assertEquals("unchanged",clip());
-        tap(sheet.getWindow().getDecorView(),"复制提取码");
-        assertEquals("m9ax",clip());assertTrue(sheet.isShowing());assertNull(next());
-        tap(sheet.getWindow().getDecorView(),"复制分享链接");
-        assertFalse(sheet.isShowing());assertNull(next());
-        assertEquals(BAIDU+"\n提取码：m9ax",clip());
-        sheet=pan();
-        tap(sheet.getWindow().getDecorView(),"打开百度网盘");
-        assertFalse(sheet.isShowing());opened(BAIDU+"?pwd=m9ax");
-        sheet=pan();tap(sheet.getWindow().getDecorView(),"关闭");
-        assertFalse(sheet.isShowing());assertEquals("about",ui.page);assertNull(next());
+    public void bothFullAddressesHaveAdjacentCopyButtonsOnNarrowScreens(){
+        assertAddress(BAIDU,"复制网盘链接和提取码");
+        assertAddress(GITHUB,"复制GitHub 仓库地址");
+        assertNotNull(find(ui.content,"m9dx"));
+        assertEquals("unchanged",clip());assertNull(next());
+    }
+
+    @Test public void inlineBaiduActionsCopyOrExplicitlyOpen(){
+        tap(ui.content,"复制提取码");
+        assertEquals("m9dx",clip());assertNull(next());
+        tap(ui.content,"复制网盘链接和提取码");
+        assertEquals(BAIDU+"\n提取码：m9dx",clip());assertNull(next());
+        tap(ui.content,"打开百度网盘");
+        opened(BAIDU+"?pwd=m9dx");
+        assertEquals("about",ui.page);
     }
 
     @Test public void shareUsesSystemChooserWithOnlyPublicText(){
@@ -123,7 +139,7 @@ public class AboutTest {
         Intent send=chooser.getParcelableExtra(Intent.EXTRA_INTENT);
         assertEquals(Intent.ACTION_SEND,send.getAction());assertEquals("text/plain",send.getType());
         assertEquals("纸渡 PaperFerry\n用 Switch 2 看漫画、读小说。\n\n百度网盘下载：\n"+
-                BAIDU+"\n提取码：m9ax\n\nGitHub：\n"+GITHUB,send.getStringExtra(Intent.EXTRA_TEXT));
+                BAIDU+"\n提取码：m9dx\n\nGitHub：\n"+GITHUB,send.getStringExtra(Intent.EXTRA_TEXT));
         assertNull(send.getData());assertFalse(send.hasExtra(Intent.EXTRA_STREAM));
         assertNull(send.getPackage());assertNull(next());assertEquals("unchanged",clip());
     }
@@ -131,12 +147,12 @@ public class AboutTest {
     @Test public void missingBrowserOffersCopyWithoutWritingClipboardOnFailure(){
         shadowOf(activity.getApplication()).checkActivities(true);
         try{
-            tap(ui.content,"GitHub");
+            tap(ui.content,"打开百度网盘");
             AlertDialog fallback=(AlertDialog)ShadowDialog.getLatestDialog();
             assertTrue(fallback.isShowing());assertEquals("unchanged",clip());
             assertTrue(fallback.getButton(AlertDialog.BUTTON_POSITIVE).performClick());
             shadowOf(Looper.getMainLooper()).idle();
-            assertEquals(GITHUB,clip());assertEquals("about",ui.page);
+            assertEquals(BAIDU+"\n提取码：m9dx",clip());assertEquals("about",ui.page);
         }finally{shadowOf(activity.getApplication()).checkActivities(false);}
     }
 }

@@ -5,23 +5,20 @@ import android.content.ActivityNotFoundException;
 import android.content.ClipData;
 import android.content.ClipboardManager;
 import android.content.Intent;
-import android.graphics.Color;
-import android.graphics.drawable.ColorDrawable;
 import android.net.Uri;
 import android.os.Build;
+import android.text.Layout;
 import android.view.Gravity;
 import android.view.View;
-import android.view.Window;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
-import android.widget.ScrollView;
 import android.widget.TextView;
 
 /** Phone-only public links. Drawing this screen never contacts either service. */
 final class AboutPage {
     private static final String REPO="https://github.com/loumengxinshang/PaperFerry";
     private static final String PAN="https://pan.baidu.com/s/13ASSmEvAa1wQIhvqdr8mjg";
-    private static final String CODE="m9ax";
+    private static final String CODE="m9dx";
     private static final String DOWNLOAD=PAN+"\n提取码："+CODE;
     private static final String SHARE="纸渡 PaperFerry\n用 Switch 2 看漫画、读小说。\n\n百度网盘下载：\n"+
             DOWNLOAD+"\n\nGitHub：\n"+REPO;
@@ -47,20 +44,38 @@ final class AboutPage {
 
         ui.heading(body,"下载与更新");
         LinearLayout downloads=ui.tile(body);
-        LinearLayout pan=row(downloads,"百度网盘","国内下载 · Android 安装包",false);
-        ui.click(pan,this::downloadSheet);
+        LinearLayout pan=ui.group(downloads,true,0);
+        ui.flex(ui.label(pan,"百度网盘",16,ui.fg,true));
+        LinearLayout open=ui.group(pan,true,0);
+        open.getLayoutParams().width=ui.W;
+        open.setMinimumHeight(ui.dp(48));
+        ui.label(open,"打开网盘",14,ui.accent,true);
+        ui.space(open,4,0);
+        ui.icon(open,"external",15,ui.accent);
+        open.setContentDescription("打开百度网盘");
+        ui.click(open,this::openDownload);
+        address(downloads,PAN,"网盘链接和提取码",DOWNLOAD);
+        LinearLayout code=ui.group(downloads,true,0);
+        ui.label(code,"提取码",14,ui.muted,false);
+        ui.space(code,8,0);
+        ui.flex(ui.label(code,CODE,16,ui.fg,true));
+        TextView copyCode=ui.link(code,"复制",()->copy("提取码",CODE));
+        copyCode.setContentDescription("复制提取码");
+        copyCode.setMinHeight(ui.dp(48));
+        copyCode.setMinWidth(ui.dp(60));
         rule(downloads);
-        LinearLayout github=row(downloads,"GitHub","项目源码 · 下载与更新",true);
-        ui.click(github,()->open(REPO));
-        github.setOnLongClickListener(v->{copy("GitHub 仓库地址",REPO);return true;});
+        ui.space(downloads,0,14);
+        ui.label(downloads,"GitHub",16,ui.fg,true);
+        ui.space(downloads,0,6);
+        address(downloads,REPO,"GitHub 仓库地址",REPO);
 
         ui.heading(body,"帮助与反馈");
         LinearLayout help=ui.tile(body);
-        external(help,"使用教程","/blob/main/docs/使用指南.md");
+        helpLink(help,"使用教程","/blob/main/docs/使用指南.md");
         rule(help);
-        external(help,"更新记录","/releases");
+        helpLink(help,"更新记录","/releases");
         rule(help);
-        external(help,"问题反馈","/issues");
+        helpLink(help,"问题反馈","/issues");
 
         ui.space(body,0,6);
         ui.action(body,"分享纸渡给朋友",true,this::share);
@@ -68,20 +83,19 @@ final class AboutPage {
         ui.note(body,"书架使用明文 HTTP，没有独立密码。请只在可信个人热点上开启，读完停止服务。");
     }
 
-    private LinearLayout row(LinearLayout parent,String title,String hint,boolean external){
+    private void address(LinearLayout parent,String url,String name,String clipboardText){
         LinearLayout row=ui.group(parent,true,0);
-        ui.padding(row,2,8);
-        row.setMinimumHeight(ui.dp(hint.isEmpty()?50:68));
-        LinearLayout text=ui.group(row,false,0);
-        ui.flex(text);
-        ui.label(text,title,16,ui.fg,!hint.isEmpty());
-        if(!hint.isEmpty()){
-            ui.space(text,0,3);
-            ui.label(text,hint,13,ui.muted,false);
-        }
+        row.setBaselineAligned(false);
+        TextView value=ui.label(row,url,14,ui.muted,false);
+        value.setTextDirection(View.TEXT_DIRECTION_LTR);
+        value.setHyphenationFrequency(Layout.HYPHENATION_FREQUENCY_NONE);
+        ui.flex(value);
         ui.space(row,10,0);
-        ui.icon(row,external?"external":"chevron",16,external?ui.accent:ui.muted);
-        return row;
+        TextView button=ui.link(row,"复制",()->copy(name,clipboardText));
+        button.setContentDescription("复制"+name);
+        button.setMinHeight(ui.dp(48));
+        button.setMinWidth(ui.dp(60));
+        button.setBackground(ui.round(ui.tint,14));
     }
 
     private void rule(LinearLayout parent){
@@ -90,14 +104,18 @@ final class AboutPage {
         parent.addView(line,ui.F,Math.max(1,ui.dp(.75f)));
     }
 
-    private void external(LinearLayout parent,String title,String path){
-        ui.click(row(parent,title,"",true),()->open(REPO+path));
+    private void helpLink(LinearLayout parent,String title,String path){
+        LinearLayout row=ui.group(parent,true,0);
+        row.setMinimumHeight(ui.dp(50));
+        ui.flex(ui.label(row,title,16,ui.fg,false));
+        ui.space(row,10,0);
+        ui.label(row,"复制链接",14,ui.accent,true);
+        ui.click(row,()->copy(title+"链接",REPO+path));
     }
 
-    private void open(String url){
-        // Encode non-ASCII path segments for external browsers and app handlers.
-        Intent view=new Intent(Intent.ACTION_VIEW,Uri.parse(Uri.encode(url,":/?=&")));
-        launch(view,"没有可打开此链接的应用","复制链接",url);
+    private void openDownload(){
+        Intent view=new Intent(Intent.ACTION_VIEW,Uri.parse(PAN+"?pwd="+CODE));
+        launch(view,"没有可打开此链接的应用","复制链接和提取码",DOWNLOAD);
     }
 
     private void share(){
@@ -135,43 +153,5 @@ final class AboutPage {
         popup=dialog;
         dialog.setOnDismissListener(d->{if(popup==dialog)popup=null;});
         dialog.show();
-    }
-
-    private void downloadSheet(){
-        if(!ui.live())return;
-        Dialog sheet=new Dialog(ui.a,ui.light?android.R.style.Theme_Material_Light_Dialog_NoActionBar:
-                android.R.style.Theme_Material_Dialog_NoActionBar);
-        ScrollView scroll=new ScrollView(ui.a);
-        scroll.setBackground(ui.round(ui.card,24));
-        scroll.setClipToOutline(true);
-        LinearLayout box=ui.group(null,false,0);
-        ui.padding(box,20,18);
-        scroll.addView(box);
-        LinearLayout title=ui.group(box,true,0);
-        ui.flex(ui.label(title,"百度网盘",20,ui.fg,true));
-        ui.iconButton(title,"close","关闭",sheet::dismiss);
-        ui.note(box,"纸渡 Android 安装包");
-        ui.space(box,0,12);
-        LinearLayout code=ui.group(box,true,18);
-        code.setBackground(ui.round(ui.tint,14));ui.padding(code,14,4);
-        ui.label(code,"提取码",14,ui.muted,false);
-        ui.space(code,10,0);
-        TextView value=ui.label(code,CODE,19,ui.fg,true);
-        value.setLetterSpacing(.06f);ui.flex(value);
-        TextView copy=ui.link(code,"复制",()->copy("提取码",CODE));
-        copy.setContentDescription("复制提取码");copy.setMinHeight(ui.dp(48));
-        ui.action(box,"打开百度网盘",true,()->{sheet.dismiss();open(PAN+"?pwd="+CODE);});
-        ui.space(box,0,10);
-        ui.action(box,"复制分享链接",false,()->{copy("分享链接和提取码",DOWNLOAD);sheet.dismiss();});
-        sheet.setContentView(scroll);
-        sheet.setCanceledOnTouchOutside(true);
-        Window window=sheet.getWindow();
-        window.setBackgroundDrawable(new ColorDrawable(Color.TRANSPARENT));
-        window.setGravity(Gravity.BOTTOM|Gravity.CENTER_HORIZONTAL);
-        window.setDimAmount(.38f);
-        window.getAttributes().y=ui.dp(12);
-        present(sheet);
-        window.setLayout(ui.dp(Math.min(520,ui.width()-24)),ui.W);
-        ui.animate(scroll);
     }
 }

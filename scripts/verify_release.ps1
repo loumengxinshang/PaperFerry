@@ -24,7 +24,7 @@ $manifest=& $aapt dump badging $leaf
 if ($LASTEXITCODE) { throw 'aapt failed.' }
 if ($manifest -match 'application-debuggable') { throw 'Public package is debuggable.' }
 foreach ($required in @(
-    "package: name='lab.ns2.browser' versionCode='36' versionName='2.1.0'",
+    "package: name='lab.ns2.browser' versionCode='37' versionName='2.1.0'",
     "sdkVersion:'26'",
     "targetSdkVersion:'35'",
     "application-label:'PaperFerry'",
