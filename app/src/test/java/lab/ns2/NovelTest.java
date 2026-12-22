@@ -233,6 +233,22 @@ public class NovelTest {
         assertThrows(IllegalArgumentException.class,()->Fiction.style(obj("autoSeconds",2)));
         assertThrows(IllegalArgumentException.class,()->Fiction.style(obj("autoSeconds",301)));
     }
+    @Test public void novelRotationIsLocalToEachReaderAndSurvivesRestore()throws Exception{
+        assertFalse(Fiction.style(obj("orientation",1)).has("rotation"));
+        assertEquals(0,Fiction.style(obj("rotation",0)).getInt("rotation"));
+        assertThrows(IllegalArgumentException.class,()->Fiction.style(obj("rotation",-1)));
+        assertThrows(IllegalArgumentException.class,()->Fiction.style(obj("rotation",3)));
+        db.novelStyle("phone",Fiction.style(obj("rotation",1,"orientation",2)));
+        db.novelStyle("ns",Fiction.style(obj("rotation",2)));
+        JSONObject snapshot=db.backup(true);
+        db.novelStyle("phone",Fiction.style(obj("rotation",0)));
+        db.restore(snapshot,true,true);
+        assertEquals(1,db.novelStyle("phone").getInt("rotation"));
+        assertEquals(2,db.novelStyle("phone").getInt("orientation"));
+        assertEquals(2,db.novelStyle("ns").getInt("rotation"));
+        assertEquals(0,db.prefs("ns","").getInt("rotation"));
+        assertEquals(0,db.prefs("phone","").getInt("rotation"));
+    }
     @Test public void independentNovelDisplayOptions()throws Exception{
         JSONObject settings=Fiction.style(obj("size",32,"nightFollow",0,"remaining",1,"vertical",0,
                 "inkVersion",1,"swipeLight",1,"animation",2,"lite",0));

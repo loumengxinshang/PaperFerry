@@ -107,7 +107,7 @@ function make(volume,begin,receipt){
             left:0,zone:32,pinch:0,immersive:1,awake:1,volume:1,header:1,footer:1,day:0,night:3,
             light:ns?100:75,dark:ns?90:32,follow:1,speed:1,inset:0,ahead:1,reverse:0,ink:1,nightInk:1,inkVersion:1,
             swipeLight:0,vertical:1,remaining:1,nightFollow:0,animation:1,lite:0,turnAxis:1,textRate:1,
-            hand:0,volumeReverse:0,volumeRate:1,orientation:0,quiet:0,autoSeconds:15,autoClock:1,
+            hand:0,volumeReverse:0,volumeRate:1,orientation:0,rotation:0,quiet:0,autoSeconds:15,autoClock:1,
             fastSkip:0,marginRight:ns?4:5,outerSplit:0};
     }
     var keySignature='',paperMs=0,layoutDelay=0,layoutDue=0,viewportDirty=false,menuScroll={};
@@ -449,7 +449,7 @@ function make(volume,begin,receipt){
     // Never replay a held key after a network stall. Only discrete taps can wait.
     var taps=[],cold=null,turnAt=0,turnSource=0,turnSequence=0,turnSerial=0,lastTurn=0;
     function cancelInput(abort){
-        taps=[];
+        taps=[];pan=null;
         if(abort&&cold){
             var dead=cold;cold=null;turning=false;turnSerial++;
             if(dead.cancel)dead.cancel();
@@ -601,12 +601,13 @@ function make(volume,begin,receipt){
         var points=node._anchors,l=0,h=points.length-1;
         while(l<h){var m=(l+h)>>1;if(points[m].hi<=i)l=m+1;else h=m;}
         var a=points[l];if(!a)return 0;
-        var box,origin=node.getBoundingClientRect();
+        var box,origin=bounds(node);
         if(a.node.nodeType===3){
             var n=clamp(i,a.lo,a.hi-1)-a.lo,r=d.createRange();
             r.setStart(a.node,n);r.setEnd(a.node,n+1);
             box=r.getClientRects()[0]||a.node.parentNode.getBoundingClientRect();
         }else box=a.node.getBoundingClientRect();
+        box=localRect(box);
         return scroll?box.top-origin.top:Math.floor((box.left-origin.left+gap/2)/stride);
     }
     function firstVisible(at,node){
@@ -792,6 +793,76 @@ function make(volume,begin,receipt){
     function collectImages(){
         pictures=Array.prototype.slice.call(win.querySelectorAll('.pn-figure'));
     }
+    // Rotate only the novel surface. The shelf, comic viewport and physical keys
+    // keep their own axes. Apply the safe area before swapping the layout axes.
+    var angle=0,originX=0,originY=0;
+    function arrangePage(){
+        var area=ns?S.measure({inset:S.prefs.inset}):{x:0,y:0,width:w.innerWidth,height:w.innerHeight};
+        var dx=area.width,dy=ns?Math.max(80,Math.min(area.height,w.innerHeight-area.y-prefs.inset)):area.height;
+        pan=null;angle=prefs.rotation;
+        root.classList.toggle('pn-rotated',!!angle);
+        originX=area.x+(angle===1?dx:0);originY=area.y+(angle===2?dy:0);
+        var wide=angle?dy:dx,high=angle?dx:dy,s=root.style;
+        s.left=area.x+'px';s.top=area.y+'px';s.width=wide+'px';s.height=high+'px';
+        s.transform=angle===1?'translateX('+dx+'px) rotate(90deg)':
+            angle===2?'translateY('+dy+'px) rotate(-90deg)':'none';
+        s.setProperty('--pw',wide/100+'px');s.setProperty('--ph',high/100+'px');
+        root.classList.toggle('pn-narrow',wide<=480);
+        root.classList.toggle('pn-small',wide<=380);
+        root.classList.toggle('pn-low',high<=500);
+    }
+    function localPoint(t){
+        if(!angle)return t;
+        var x=t.clientX-originX,y=t.clientY-originY;
+        return angle===1?{clientX:y,clientY:-x}:{clientX:-y,clientY:x};
+    }
+    // Range boxes as well as pointer positions are reported in physical pixels.
+    function localRect(r){
+        if(!angle)return r;
+        var a=localPoint({clientX:r.left,clientY:r.top}),b=localPoint({clientX:r.right,clientY:r.bottom});
+        return {left:Math.min(a.clientX,b.clientX),right:Math.max(a.clientX,b.clientX),
+            top:Math.min(a.clientY,b.clientY),bottom:Math.max(a.clientY,b.clientY),width:r.height,height:r.width};
+    }
+    function bounds(node){return localRect(node.getBoundingClientRect());}
+    // Some engines still pan along the physical Y axis after a CSS rotation.
+    // Drive the logical scrollTop only while sideways. Keep native scroll events
+    // for progress, prefetch, virtual chapter rows and menu position.
+    var pan=null;
+    root.addEventListener('touchstart',function(e){
+        pan=null;
+        if(!angle||e.touches.length!==1||e.target.closest('input,.pn-image'))return;
+        var box=e.target.closest('.pn-continuous,.pn-list,.pn-marklist,.pn-sheet');
+        if(!box||box.scrollHeight<=box.clientHeight)return;
+        var p=localPoint(e.touches[0]);
+        pan={box:box,x:p.clientX,y:p.clientY,at:Date.now(),speed:0,moved:false};
+    },{passive:true});
+    root.addEventListener('touchmove',function(e){
+        var g=pan;
+        if(!g||e.touches.length!==1||e.defaultPrevented)return;
+        var p=localPoint(e.touches[0]),dy=g.y-p.clientY,now=Date.now();
+        if(!g.moved){
+            if(Math.abs(dy)<6)return;
+            if(Math.abs(dy)<Math.abs(g.x-p.clientX)){pan=null;return;}
+            g.moved=true;
+        }
+        e.preventDefault();
+        g.box.scrollTop+=dy;
+        g.speed=clamp(.45*g.speed+.55*dy/Math.max(8,now-g.at),-3,3);
+        g.y=p.clientY;g.at=now;
+    },{passive:false});
+    root.addEventListener('touchcancel',function(){pan=null;});
+    root.addEventListener('touchend',function(e){
+        var g=pan;
+        if(!g||!g.moved||e.touches.length||Date.now()-g.at>90){pan=null;return;}
+        tick(function glide(){
+            if(pan!==g||!active()||paused||d.hidden||turning||closing)return;
+            var now=Date.now(),dt=clamp(now-g.at,1,32),y=g.box.scrollTop;
+            g.box.scrollTop+=g.speed*dt;g.at=now;
+            g.speed*=Math.exp(-dt/190);
+            if(Math.abs(g.speed)>.05&&g.box.scrollTop!==y)tick(glide);
+            else pan=null;
+        });
+    },{passive:true});
     function layout(slice){
         if(!part)return;
         if(shown&&offset<part.start){go(part.index-1,offset);return;}
@@ -801,12 +872,8 @@ function make(volume,begin,receipt){
         scrollFrame=false;
         if(shown)finishTurn();
         renderId++;clearTimeout(scrollTimer);scrollTimer=null;
-        if(ns){
-            var safe=S.measure({inset:S.prefs.inset});
-            root.style.left=safe.x+'px';root.style.top=safe.y+'px';
-            root.style.width=safe.width+'px';
-            root.style.height=Math.max(80,Math.min(safe.height,innerHeight-safe.y-prefs.inset))+'px';
-        }
+        var rotated=angle!==prefs.rotation;
+        arrangePage();
         appearance();
         scroll=prefs.columns===3;
         win.style.left=prefs.margin+'%';win.style.right=(prefs.outerSplit?prefs.marginRight:prefs.margin)+'%';
@@ -823,7 +890,7 @@ function make(volume,begin,receipt){
         }
         win.style.top=above+'px';win.style.bottom=below+'px';
         title.style.left=folio.style.left=folio.style.right=prefs.margin+'%';
-        win.style.overflowY=scroll?'auto':'hidden';win.style.touchAction=scroll?'pan-y':'none';
+        win.style.overflowY=scroll?'auto':'hidden';win.style.touchAction=scroll&&!angle?'pan-y':'none';
         width=win.clientWidth;gap=Math.round(Math.max(12,width*prefs.gap/100));
         columns=prefs.columns===2||(!prefs.columns&&width>=660&&width>win.clientHeight)?2:1;
         // A two-column spread needs nine full-width characters on each side.
@@ -862,6 +929,7 @@ function make(volume,begin,receipt){
             restoreY();
         }else{win.scrollTop=0;page=clamp(point,0,pages-1);position();}
         collectImages();status();planPages();
+        if(rotated&&panel&&ns&&labels[panel])focus(selected);
         metric('novelLayout',Date.now()-started,columns,scroll?3:columns);
     }
     // The next columns in this block already exist. Resolve their text
@@ -1170,7 +1238,7 @@ function make(volume,begin,receipt){
         var b=list[selected];
         if(!directory)menuMemory[panel]=selected;
         if(move!==false&&ns&&panel!=='bar'&&b){
-            var p=b.getBoundingClientRect(),r=sheet.getBoundingClientRect();
+            var p=bounds(b),r=bounds(sheet);
             if(p.bottom>r.bottom-8)sheet.scrollTop+=p.bottom-r.bottom+16;
             else if(p.top<r.top+8)sheet.scrollTop-=r.top-p.top+16;
         }
@@ -1181,15 +1249,15 @@ function make(volume,begin,receipt){
         viewer=null;
         sheetStart=null;sheet.style.transform='';columnHint=null;
     }
-    // Only the top grip drags the sheet. Vertical scrolling inside it stays native.
+    // Only the top grip drags the sheet.
     sheet.addEventListener('touchstart',function(e){
         if(ns||!labels[panel]||e.touches.length!==1||e.target.closest('button,input'))return;
-        var t=e.touches[0];
-        if(t.clientY-sheet.getBoundingClientRect().top<=64)sheetStart={y:t.clientY,dy:0,at:Date.now()};
+        var t=localPoint(e.touches[0]);
+        if(t.clientY-bounds(sheet).top<=64)sheetStart={y:t.clientY,dy:0,at:Date.now()};
     },{passive:true});
     sheet.addEventListener('touchmove',function(e){
         if(!sheetStart||e.touches.length!==1)return;
-        sheetStart.dy=Math.max(0,e.touches[0].clientY-sheetStart.y);
+        sheetStart.dy=Math.max(0,localPoint(e.touches[0]).clientY-sheetStart.y);
         if(sheetStart.dy>0){e.preventDefault();sheet.style.transform='translateY('+sheetStart.dy+'px)';}
     },{passive:false});
     function releaseSheet(e){
@@ -1201,7 +1269,7 @@ function make(volume,begin,receipt){
     sheet.addEventListener('touchend',releaseSheet);
     sheet.addEventListener('touchcancel',releaseSheet);
     function closePanel(){
-        rememberMenu();
+        pan=null;rememberMenu();
         route++;clearTimeout(jumpTimer);jumpTimer=0;directory=null;dragging=false;nav=null;
         panel='';bars.hidden=layer.hidden=true;clear(sheet);selected=0;nativeOptions();
         if(active()&&part){status();warm();}
@@ -1273,7 +1341,7 @@ function make(volume,begin,receipt){
             x=y=0;draw();
         });
         function read(e){
-            var a=e.touches[0],b=e.touches[1]||a,box=frame.getBoundingClientRect();
+            var a=localPoint(e.touches[0]),b=e.touches[1]?localPoint(e.touches[1]):a,box=bounds(frame);
             return {x:(a.clientX+b.clientX)/2-box.left-box.width/2,y:(a.clientY+b.clientY)/2-box.top-box.height/2,
                 dist:e.touches.length===2?pinchDistance(e):0};
         }
@@ -1652,6 +1720,11 @@ function make(volume,begin,receipt){
             else if(key==='ink')prefs[isNight()?'nightInk':'ink']=value;
             else prefs[key]=value;
             if(key==='header'||key==='footer')prefs.quiet=0;
+            if(key==='rotation'){
+                // Preserve the current character, including scroll-mode positions.
+                flushScroll();touch=pinching=sheetStart=null;cancelInput(false);
+                if(ns)focus(buttons().indexOf(sheet.querySelector('[data-control="rotation"]')),false);
+            }
             if(key==='motion'||key==='lite'){finishTurn();dropStage();}
             if(key==='ahead'){
                 if(!value&&(!inflight||!inflight.demand))trim();
@@ -1713,6 +1786,9 @@ function make(volume,begin,receipt){
                 list.forEach(function(b,i){b.classList.toggle('pn-selected',value(key)===i);b.setAttribute('aria-pressed',value(key)===i?'true':'false');});
             });
         }
+        function rotateChoice(){
+            choice('rotation','旋转',['正常','顺时针 90°','逆时针 90°']);
+        }
         function toggle(key,label){
             var b=btn(sheet,undefined,function(){set(key,1-value(key));},'pn-option pn-line');
             el('span',b,'',label);el('i',b,'pn-switch');b.setAttribute('role','switch');
@@ -1767,6 +1843,7 @@ function make(volume,begin,receipt){
             choice('theme','',['纸张','纯白','浅绿','深灰','纯黑','浅灰']);
             choice('ink','文字',['柔和','标准','加深']);
             choice('columns','布局',['自动','单栏','双栏','滚动']);
+            rotateChoice();
             choice('motion','翻页',['无动画','平移','覆盖']);
             toggle('quiet','隐藏页眉和页脚');
             link('更多设置',function(){options('more');});
@@ -1814,12 +1891,13 @@ function make(volume,begin,receipt){
                 el('p',sheet,'','翻页模式下沿屏幕左侧上下滑动调亮度，滚动阅读保留原有手势。');
             }
         }else if(k==='display'){
+            rotateChoice();
             if(ns){
                 link(w.ReaderScreen&&w.ReaderScreen.active()?'退出网页全屏':'进入网页全屏',function(){toggleFull();closePanel();});
                 range('inset','底部安全区域',0,96,4,function(n){return n+' px';});
             }else{
                 toggle('immersive','沉浸式全屏');toggle('awake','阅读时屏幕常亮');
-                choice('orientation','方向',['系统','竖屏','横屏']);
+                choice('orientation','系统方向',['系统','竖屏','横屏']);
             }
             toggle('quiet','隐藏页眉和页脚');
             toggle('remaining','显示本章剩余页数');
@@ -1841,7 +1919,7 @@ function make(volume,begin,receipt){
             },ns?'含全局肩键':'保留其他设置');
             link('恢复本端默认排版',function(){
                 var initial=defaults();
-                'size leading spacing paragraph rowSpace pageMargin margin marginRight outerSplit indent align heading top bottom columns divider gap theme day motion ink nightInk'.split(' ').forEach(function(field){prefs[field]=initial[field];});
+                'size leading spacing paragraph rowSpace pageMargin margin marginRight outerSplit indent align heading top bottom columns divider gap theme day motion rotation ink nightInk'.split(' ').forEach(function(field){prefs[field]=initial[field];});
                 changed();notify('已恢复默认排版');
             });
             link('返回书架',exit);
@@ -1949,8 +2027,8 @@ function make(volume,begin,receipt){
         dragOrigin=0;
         if(!scroll&&swiping&&outgoing&&shown&&!turning&&e.touches.length===1&&canStage()){
             var lifted=prefs.motion===2&&swiping>0;
-            var panelX=(lifted?outgoing:win).getBoundingClientRect().left;
-            var restX=paper.getBoundingClientRect().left+win.offsetLeft;
+            var panelX=bounds(lifted?outgoing:win).left;
+            var restX=bounds(paper).left+win.offsetLeft;
             var residual=panelX-restX+(lifted?width:0);
             if(Math.abs(residual)>2)dragOrigin=residual;
         }
@@ -1959,7 +2037,7 @@ function make(volume,begin,receipt){
         lightStart=prefs?(isNight()?prefs.dark:prefs.light):75;
         if(!ns&&prefs&&prefs.swipeLight&&!scroll&&(isNight()?prefs.nightFollow:prefs.follow)&&native.currentLight)
             lightStart=clamp(native.currentLight()||lightStart,1,100);
-        touchNow();pendingY=-1;touch=e.touches.length===1?e.touches[0]:null;swipeDir=0;
+        touchNow();pendingY=-1;touch=e.touches.length===1?localPoint(e.touches[0]):null;swipeDir=0;
         if(dragOrigin&&touch)trackPage(dragOrigin);
         if(e.touches.length===2&&prefs&&prefs.pinch){
             pinching={size:prefs.size,at:pinchDistance(e)||1};flushScroll();e.preventDefault();
@@ -1970,11 +2048,11 @@ function make(volume,begin,receipt){
             e.preventDefault();var size=clamp(Math.round(pinching.size*pinchDistance(e)/pinching.at),12,48);
             if(size!==prefs.size){prefs.size=size;changed('size');notify('字号 '+size,650);}
         }else if(touch&&shown&&!turning&&!panel&&!scroll&&e.touches.length===1){
-            var dx=e.touches[0].clientX-touch.clientX,dy=e.touches[0].clientY-touch.clientY;
+            var pos=localPoint(e.touches[0]),dx=pos.clientX-touch.clientX,dy=pos.clientY-touch.clientY;
             if(!gestureMode&&Math.max(Math.abs(dx),Math.abs(dy))>=9){
                 if(Math.abs(dx)>Math.abs(dy)*1.25)gestureMode='page';
-                else if(!ns&&touch.clientX>win.getBoundingClientRect().right-width*.19&&touch.clientY<win.getBoundingClientRect().top+86&&dy>0)gestureMode='mark';
-                else if(!ns&&prefs.swipeLight&&touch.clientX<win.getBoundingClientRect().left+width*.18&&Math.abs(dy)>Math.abs(dx)*1.5)gestureMode='light';
+                else if(!ns&&touch.clientX>bounds(win).right-width*.19&&touch.clientY<bounds(win).top+86&&dy>0)gestureMode='mark';
+                else if(!ns&&prefs.swipeLight&&touch.clientX<bounds(win).left+width*.18&&Math.abs(dy)>Math.abs(dx)*1.5)gestureMode='light';
                 else gestureMode='vertical';
                 if(dragOrigin&&gestureMode!=='page'){discardDrag();dragOrigin=0;}
             }
@@ -1988,7 +2066,7 @@ function make(volume,begin,receipt){
                 e.preventDefault();trackPage(dx+dragOrigin);
             }
         }else if(touch&&scroll&&e.touches.length){
-            swipeDir=e.touches[0].clientY<touch.clientY?1:-1;
+            swipeDir=localPoint(e.touches[0]).clientY<touch.clientY?1:-1;
             approach(swipeDir);
         }
     },{passive:false});
@@ -1996,7 +2074,7 @@ function make(volume,begin,receipt){
     win.addEventListener('touchend',function(e){
         if(pinching){pinching=touch=null;suppressTap=Date.now()+450;return;}
         if(!touch||!e.changedTouches.length||!shown)return;
-        var end=e.changedTouches[0],dx=end.clientX-touch.clientX,dy=end.clientY-touch.clientY;
+        var end=localPoint(e.changedTouches[0]),dx=end.clientX-touch.clientX,dy=end.clientY-touch.clientY;
         touch=null;
         if(Math.max(Math.abs(dx),Math.abs(dy))>12)suppressTap=Date.now()+450;
         if(gestureMode==='mark'){suppressTap=Date.now()+450;note.hidden=true;if(dy>72)toggleMark();return;}
@@ -2017,7 +2095,7 @@ function make(volume,begin,receipt){
     paper.onclick=function(e){
         if(Date.now()<suppressTap||!shown||panel||turning)return;
         if(e.target._picture!==undefined){picture(e.target._picture);return;}
-        var f=(e.clientX-win.getBoundingClientRect().left)/width;
+        var f=(localPoint(e).clientX-bounds(win).left)/width;
         if(!ns&&prefs.hand){
             if(f<.36)step(prefs.hand===1?1:-1);
             else if(f>.64)step(prefs.hand===2?1:-1);
@@ -2031,6 +2109,7 @@ function make(volume,begin,receipt){
         if(paused||d.hidden||/^Stick/.test(logical||'')||/^[ABXY]$/.test(logical||''))return true;
         touchNow();
         if(autoTimer){stopAuto(true);if(held)return true;}
+        pan=null;
         if(logical==='Plus')action='menu';
         if(logical==='Minus')action='bookmark';
         if(panel){
