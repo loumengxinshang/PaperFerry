@@ -47,7 +47,7 @@ function make(volume,begin,receipt){
     var loading=btn(root,'返回书架',exit,'pn-loading');
     layer.hidden=note.hidden=bars.hidden=true;
     var keyConfig=S&&S.keyConfig&&S.keyConfig(),padPlus,padMinus;
-    var historyPoint=null,styleTimer=0,styleBusy=false,styleDirty=false,layoutFrame=false;
+    var protectJump=false,historyPoint=null,styleTimer=0,styleBusy=false,styleDirty=false,layoutFrame=false;
     var fullPending=false,pressedAt=0,dragging=false,nav=null,axisAt=0;
     var directory=null,collapsed={},descending=false,route=0,markBusy=false,menuMemory={},jumpTimer=0;
     var path={
@@ -109,6 +109,33 @@ function make(volume,begin,receipt){
             swipeLight:0,vertical:1,remaining:1,nightFollow:0,animation:1,lite:0,turnAxis:1,textRate:1,
             hand:0,volumeReverse:0,volumeRate:1,orientation:0,rotation:0,quiet:0,autoSeconds:15,autoClock:1,
             fastSkip:0,marginRight:ns?4:5,outerSplit:0};
+    }
+    var layoutKeys='size line leading spacing paragraph rowSpace pageMargin margin marginRight outerSplit indent align heading top bottom columns divider gap motion'.split(' ');
+    var profile='',profileRefresh=null;
+    function layoutValues(source){
+        var out={};
+        layoutKeys.forEach(function(k){out[k]=source[k];});
+        return out;
+    }
+    function initProfiles(){
+        // Seed both directions from pre-2.1 settings. Keep intentional scroll
+        // and single-column modes, but don't carry the old two-column default
+        // into a tall reading area.
+        profile='';
+        ['landscape','portrait'].forEach(function(side){
+            var base=layoutValues(prefs),saved=prefs[side]||{};
+            if(side==='portrait'&&base.columns===2)base.columns=1;
+            layoutKeys.forEach(function(k){if(saved[k]!==undefined)base[k]=saved[k];});
+            if(!base.outerSplit)base.marginRight=base.margin;
+            prefs[side]=base;
+        });
+    }
+    function useProfile(wide,high){
+        var side=wide>=high?'landscape':'portrait';
+        if(profile===side)return;
+        profile=side;
+        layoutKeys.forEach(function(k){prefs[k]=prefs[side][k];});
+        if(profileRefresh)profileRefresh();
     }
     var keySignature='',paperMs=0,layoutDelay=0,layoutDue=0,viewportDirty=false,menuScroll={};
     var badge=btn(root,'',function(){stopAuto(true);},'pn-countdown'),autoTimer=0,autoDue=0;
@@ -202,6 +229,7 @@ function make(volume,begin,receipt){
     }
     function changed(key){
         prefs.line=Math.round(prefs.leading/10);
+        if(profile)prefs[profile]=layoutValues(prefs);
         styleDirty=true;clearTimeout(styleTimer);styleTimer=setTimeout(flushStyle,240);
         appearance();
         if(key&&/^(remaining|hand|volumeRate|volumeReverse|orientation|turnAxis|textRate|autoSeconds|autoClock|fastSkip|light|dark|follow|speed|motion|reverse|zone|left|volume|awake|pinch|ahead|immersive|animation|lite|swipeLight|vertical)$/.test(key))return;
@@ -302,7 +330,7 @@ function make(volume,begin,receipt){
     }
     function launch(first,encoding,recovery){
         stopAuto();cancelInput(true);finishTurn();epoch++;trim();turning=true;closePanel();
-        styleFailed=styleBusy=styleDirty=markBusy=false;historyPoint=null;pendingDisplay=false;collapsed={};
+        styleFailed=styleBusy=styleDirty=markBusy=false;protectJump=false;historyPoint=null;pendingDisplay=false;collapsed={};
         clearTimeout(scrollTimer);scrollTimer=null;
         var input={vol:volume,begin:!!first};
         if(S&&S.volumes[volume])input.stamp=S.volumes[volume].vol.stamp;
@@ -325,11 +353,11 @@ function make(volume,begin,receipt){
             }
             prefs.font=0;prefs[isNight()?'night':'day']=prefs.theme;
             name.textContent=r.title;loading.hidden=true;
+            if(recovery&&recovery.style){prefs=recovery.style;styleDirty=true;}
+            initProfiles();
             seekSlider(quick);clock();appearance();
             shown=false;turning=false;
-            if(recovery&&recovery.style){
-                prefs=recovery.style;styleDirty=true;appearance();flushStyle();
-            }
+            if(styleDirty)flushStyle();
             // Only resume the unacknowledged viewport against its own revision.
             // A different writer or edition must win over a stale reconnect.
             if(recovery&&recovery.position&&!r.changed&&recovery.rev===rev&&
@@ -376,7 +404,7 @@ function make(volume,begin,receipt){
     }
     function send(point){
         if(!active()||!point||!info)return;
-        if(saveBusy){queued=point;return;}
+        if(saveBusy){if(queued&&queued.jump)point.jump=true;queued=point;return;}
         saveBusy=true;unsent=null;point.base=rev;
         call('save',point,function(r){
             saveBusy=false;
@@ -405,7 +433,10 @@ function make(volume,begin,receipt){
         return offset<part.start?part.index-1:part.index;
     }
     function save(){
-        if(shown&&part&&info&&!turning&&!other)send({part:positionPart(),offset:offset,end:atEnd()});
+        if(shown&&part&&info&&!turning&&!other){
+            send({part:positionPart(),offset:offset,end:atEnd(),jump:protectJump});
+            protectJump=false;
+        }
     }
     // Three adjacent blocks, 12,000 UTF-16 units each. One background request.
     function targets(){
@@ -803,6 +834,7 @@ function make(volume,begin,receipt){
         root.classList.toggle('pn-rotated',!!angle);
         originX=area.x+(angle===1?dx:0);originY=area.y+(angle===2?dy:0);
         var wide=angle?dy:dx,high=angle?dx:dy,s=root.style;
+        useProfile(wide,high);
         s.left=area.x+'px';s.top=area.y+'px';s.width=wide+'px';s.height=high+'px';
         s.transform=angle===1?'translateX('+dx+'px) rotate(90deg)':
             angle===2?'translateY('+dy+'px) rotate(-90deg)':'none';
@@ -1185,12 +1217,12 @@ function make(volume,begin,receipt){
     function jump(index,where){
         if(!part||turning)return;
         flushScroll();
-        historyPoint={part:positionPart(),offset:offset};
+        protectJump=true;historyPoint={part:positionPart(),offset:offset};
         closePanel();go(index,where);
     }
     function undo(){
         if(!historyPoint)return;
-        var dest=historyPoint;historyPoint=null;closePanel();go(dest.part,dest.offset);
+        var dest=historyPoint;protectJump=true;historyPoint=null;closePanel();go(dest.part,dest.offset);
     }
     function chapter(dir){
         if(!part||turning)return;
@@ -1245,6 +1277,7 @@ function make(volume,begin,receipt){
     }
     var sheetStart=null,slipTimer=0;
     function rememberMenu(){
+        profileRefresh=null;
         if(panel&&labels&&labels[panel])menuScroll[panel]=sheet.scrollTop;
         viewer=null;
         sheetStart=null;sheet.style.transform='';columnHint=null;
@@ -1701,7 +1734,14 @@ function make(volume,begin,receipt){
         if(!part||!shown||turning)return;
         dialog(k,labels[k]);
         var renderers=[];
+        profileRefresh=function(){
+            if(panel!==k)return;
+            if(k==='fine'){options(k);return;}
+            refresh();
+        };
         function refresh(){
+            if(/^(quick|type|layout|fine|controls)$/.test(k))
+                sheet.querySelector('h2').textContent=labels[k]+' · '+(profile==='portrait'?'竖屏':'横屏');
             renderers.forEach(function(fn){fn();});
         }
         function set(key,value){
@@ -1919,9 +1959,10 @@ function make(volume,begin,receipt){
             },ns?'含全局肩键':'保留其他设置');
             link('恢复本端默认排版',function(){
                 var initial=defaults();
-                'size leading spacing paragraph rowSpace pageMargin margin marginRight outerSplit indent align heading top bottom columns divider gap theme day motion rotation ink nightInk'.split(' ').forEach(function(field){prefs[field]=initial[field];});
-                changed();notify('已恢复默认排版');
-            });
+                layoutKeys.concat(['theme','day','rotation','ink','nightInk']).forEach(function(field){prefs[field]=initial[field];});
+                delete prefs.landscape;delete prefs.portrait;initProfiles();
+                changed();notify('已恢复横屏和竖屏排版');
+            },'含横屏和竖屏');
             link('返回书架',exit);
             el('p',sheet,'',ns?keyHint()+'。上键目录，下键工具栏。菜单内左右调整，R 确认，L 返回，ZL / ZR 切换分类。':'轻触中间打开工具栏。轻触两侧或横滑翻页。');
         }

@@ -368,7 +368,7 @@ final class Library {
                 }
                 case "history":case "reset":{
                     long n=next.optLong("counter")+1;put(next,"counter",n);put(r,"rev",n);
-                    r.remove("last");
+                    r.remove("last");r.remove("checkpoints");r.remove("lastStamp");
                     if(field.equals("reset"))r.remove("positions");
                     break;
                 }
@@ -448,6 +448,82 @@ final class Library {
                     Arrays.asList(Novel.ENCODINGS).contains(m.optString("encoding"))),"小说书签与当前文件不符");
         }
     }
+    // Local to the phone. The rolling positions and the new current point share
+    // one atomic shelf write. Never include this list in the console view or exports.
+    static final int CHECKPOINT_LIMIT=10;
+    private void rememberPosition(JSONObject row,JSONObject before,JSONObject after,boolean jump){
+        Volume old=index.volumes.get(before.optString("vol"));
+        Volume next=index.volumes.get(after.optString("vol"));
+        String stamp=before.optString("stamp",row.optString("lastStamp",old==null?"":old.stamp));
+        if(next!=null)put(row,"lastStamp",next.stamp);else row.remove("lastStamp");
+        if(old==null||!old.stamp.equals(stamp)||before.optLong("rev")<=0||samePlace(before,after))return;
+        JSONArray past=array(row,"checkpoints"),list=new JSONArray();
+        long anchor=0;
+        for(int i=0;i<past.length();i++){
+            JSONObject item=past.optJSONObject(i);
+            if(item!=null&&item.optBoolean("pin")){anchor=object(item,"point").optLong("time");break;}
+        }
+        // Keep two immediate undo steps. Routine scrolling cannot evict locations
+        // saved before a jump, a session change, or a three-minute interval.
+        int delta=Math.abs(before.optInt("page")-after.optInt("page"));
+        boolean pin=jump||old!=next||!before.optString("writer").equals(after.optString("writer"))||
+                before.optLong("time")-anchor>=180000||(old.edition.book.novel?
+                delta>0||Math.abs(before.optInt("offset")-after.optInt("offset"))>3000:delta>2);
+        list.put(obj("point",before,"stamp",stamp,"pin",pin));
+        int recent=pin?0:1;
+        for(int i=0;i<past.length()&&list.length()<CHECKPOINT_LIMIT;i++){
+            JSONObject item=past.optJSONObject(i);if(item==null)continue;
+            JSONObject p=object(item,"point");
+            if(samePlace(p,before)||samePlace(p,after))continue;
+            if(!item.optBoolean("pin")&&++recent>2)continue;
+            list.put(item);
+        }
+        put(row,"checkpoints",list);
+    }
+    synchronized List<JSONObject> checkpoints(String id){
+        List<JSONObject> result=new ArrayList<>();
+        if(!enabled(id))return result;
+        JSONArray saved=array(record(id),"checkpoints");
+        for(int i=0;i<saved.length()&&result.size()<CHECKPOINT_LIMIT;i++){
+            JSONObject item=saved.optJSONObject(i);if(item==null)continue;
+            JSONObject p=object(item,"point");
+            Volume v=index.volumes.get(p.optString("vol"));
+            if(v==null||!v.available()||!v.issue.isEmpty()||!v.stamp.equals(item.optString("stamp"))||
+                    !id.equals(v.edition.book.id)||!v.edition.id.equals(p.optString("edition"))||
+                    !id.equals(p.optString("book"))||samePlace(p,last(id)))continue;
+            result.add(copy(p));
+        }
+        return result;
+    }
+    private JSONObject checkpoint(String id,long base,long revision){
+        require(revision(id)==base,"阅读位置已变化，请重新选择");
+        for(JSONObject p:checkpoints(id))if(p.optLong("rev")==revision)return p;
+        throw new IllegalArgumentException("旧位置已失效，请检查原文件");
+    }
+    void recoverPosition(String id,long base,long revision)throws Exception{
+        JSONObject point;Volume v;
+        synchronized(this){
+            point=checkpoint(id,base,revision);
+            validatePoint(id,point,false);
+            v=anyVolume(point.optString("vol"));
+        }
+        // Opening a document can take time. Check the revision and source again
+        // under the commit lock instead of blocking either reader during I/O.
+        if(v.edition.book.novel)novels.verify(v,point);
+        else if(v.pdf)try(Document doc=engine.open(v)){
+            require(doc.count()==point.optInt("total"),"PDF 页数已变化，请核实版本");
+        }else require(v.ordinal(point.optString("image"),-1)==point.optInt("page")&&
+                v.pages.size()==point.optInt("total"),"原图或页序已变化，请检查原卷");
+        synchronized(this){
+            JSONObject target=checkpoint(id,base,revision);
+            require(v==anyVolume(target.optString("vol"))&&samePlace(point,target),"原文件已变化，请重新选择");
+            put(target,"stamp",v.stamp);put(target,"jump",true);
+            // A fresh writer prevents delayed frames from the previous reader
+            // overwriting the explicit recovery. The previous point is reversible.
+            JSONObject result=commit(Catalog.key(UUID.randomUUID().toString()),"phone",1,base,target);
+            require(result.optBoolean("saved"),"阅读位置已变化，请重新选择");
+        }
+    }
     JSONObject observed(String id){return obj("rev",revision(id),"last",last(id));}
     synchronized JSONObject commit(String session,String device,long step,long base,JSONObject point)throws IOException{
         Volume v=anyVolume(point.optString("vol"));
@@ -480,6 +556,7 @@ final class Library {
                 "end",point.optBoolean("end"),"time",System.currentTimeMillis(),
                 "rev",n,"device",device,"writer",session,"step",step);
         if(novel)for(String field:Arrays.asList("offset","stamp","percent","encoding"))put(position,field,point.opt(field));
+        rememberPosition(r,current,position,point.optBoolean("jump"));
         put(ensure(r,"positions"),v.id,position);put(r,"last",position);
         put(ensure(r,"labels"),v.id,title(v.edition.book)+" · "+v.edition.name+" · "+v.caption());
         put(r,"rev",n);put(r,"edition",v.edition.id);
@@ -750,12 +827,14 @@ final class Library {
                 require(!in.has("marks")||in.optJSONArray("marks")!=null,"书签类型无效");
                 JSONArray marks=array(in,"marks");for(int i=0;i<marks.length();i++)validatePoint(id,marks.optJSONObject(i),true);
             }
+            JSONObject prior=object(out,"last");
             for(String key:config?CONFIG:PROGRESS){
                 if(key.equals("novelMarks")&&!in.has(key)&&!input.has("novelMarkVersion"))continue;
                 out.remove(key);
             }
             merge(out,copy(in));
             if(!config){
+                rememberPosition(out,prior,object(out,"last"),true);
                 put(out,"rev",++counter);
                 if(out.has("last")){
                     JSONObject point=object(out,"last");

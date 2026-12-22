@@ -356,6 +356,28 @@ public class Reader151Test {
             assertNull(reader.conflict());assertNull(writer.conflict());
         }
     }
+    @Test public void recoveryBoundRevisionGuardAndSourceChecks()throws Exception{
+        ReaderSession reader=new ReaderSession(db,"ns");
+        for(int i=1;i<=16;i++)show(reader,i,i*5,-1);
+        assertEquals(Library.CHECKPOINT_LIMIT,db.checkpoints(book).size());
+        long old=db.checkpoints(book).get(0).getLong("rev"),base=db.revision(book);
+        assertEquals(75,db.checkpoints(book).get(0).getInt("page"));
+        show(reader,17,90,-1);
+        assertThrows(IllegalArgumentException.class,()->db.recoverPosition(book,base,old));
+        assertEquals(90,db.last(book).getInt("page"));
+        String stamp=vol.stamp;vol.stamp="changed";
+        assertTrue(db.checkpoints(book).isEmpty());
+        assertThrows(IllegalArgumentException.class,()->db.recoverPosition(book,db.revision(book),old));
+        vol.stamp=stamp;
+        db.recoverPosition(book,db.revision(book),old);
+        assertEquals(75,db.position(vol).getInt("page"));
+        assertEquals(90,db.checkpoints(book).get(0).getInt("page"));
+        assertNotNull(reader.conflict());
+        assertFalse(db.backup(false).toString().contains("lastStamp"));
+        db.change(Collections.singletonList(book),"reset",true);
+        assertTrue(db.checkpoints(book).isEmpty());
+        assertEquals(0,db.last(book).length());
+    }
     @Test public void staleFollowAndSimultaneousEditCannotOverwrite()throws Exception {
         ReaderSession phone=new ReaderSession(db,"phone"),ns=new ReaderSession(db,"ns");
         show(phone,1,50,-1);show(ns,1,50,-1);

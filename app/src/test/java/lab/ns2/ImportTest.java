@@ -157,6 +157,47 @@ public class ImportTest {
         while(!v.isClickable())v=(View)v.getParent();
         return (ViewGroup)v;
     }
+    @Test public void workDetailCanRecoverAndUndoStripProgressAfterConfirmation()throws Exception{
+        try(org.robolectric.android.controller.ActivityController<MainActivity> c=Robolectric.buildActivity(MainActivity.class).setup()){
+            Studio s=c.get().studio;await(()->s.ready);
+            Library lib=s.lib;
+            Source source=new Files("长街/01.jpg","长街/02.jpg").scan("书库",AUTO,lib.index);
+            // PhoneStore supplies opaque document keys, while Files uses raw paths.
+            for(Entry e:source.files)e.id=key(e.doc);
+            lib.update(source);
+            Volume v=lib.index.volumes.values().iterator().next();
+            assertEquals(2,v.pages.size());
+            String book=v.edition.book.id,writer=key("session");
+            for(int page=1;page<=2;page++){
+                JSONObject target=Records.obj("book",book,"edition",v.edition.id,"vol",v.id,
+                        "page",page,"total",2,"y",.25,"stamp",v.stamp);
+                lib.commit(writer,"ns",page,lib.revision(book),target);
+            }
+            s.reload();await(()->!s.loading&&s.books.size()==1);
+            s.focus=book;s.go("detail");
+            for(int target:new int[]{1,2}){
+                android.app.AlertDialog prior=org.robolectric.shadows.ShadowAlertDialog.getLatestAlertDialog();
+                assertTrue(bookCard(s,"阅读位置保险").performClick());
+                await(()->org.robolectric.shadows.ShadowAlertDialog.getLatestAlertDialog()!=prior);
+                android.app.AlertDialog list=org.robolectric.shadows.ShadowAlertDialog.getLatestAlertDialog();
+                JSONObject old=lib.checkpoints(book).get(0);
+                assertEquals(target,old.optInt("page"));
+                View entry=find(list.getWindow().getDecorView(),s.description(old)+" · 页内 25%");
+                assertNotNull(entry);
+                assertTrue(((View)entry.getParent()).performClick());
+                android.app.AlertDialog confirm=org.robolectric.shadows.ShadowAlertDialog.getLatestAlertDialog();
+                assertNotSame(list,confirm);
+                assertNotEquals(target,lib.last(book).getInt("page"));
+                assertTrue(confirm.getButton(android.app.AlertDialog.BUTTON_POSITIVE).performClick());
+                int toasts=org.robolectric.shadows.ShadowToast.shownToastCount();
+                await(()->org.robolectric.shadows.ShadowToast.shownToastCount()>toasts&&!s.loading);
+                assertEquals("已恢复阅读位置",org.robolectric.shadows.ShadowToast.getTextOfLatestToast());
+                assertEquals(target,lib.last(book).getInt("page"));
+                assertEquals(.25,lib.last(book).getDouble("y"),.00001);
+                assertEquals(v.entry(target).id,lib.last(book).getString("image"));
+            }
+        }
+    }
     @Test public void libraryShowsTheSameRowsForComicsTxtAndEpub()throws Exception{
         try(org.robolectric.android.controller.ActivityController<MainActivity> c=Robolectric.buildActivity(MainActivity.class).setup()){
             Studio s=c.get().studio;await(()->s.ready);

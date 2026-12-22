@@ -233,6 +233,72 @@ public class NovelTest {
         assertThrows(IllegalArgumentException.class,()->Fiction.style(obj("autoSeconds",2)));
         assertThrows(IllegalArgumentException.class,()->Fiction.style(obj("autoSeconds",301)));
     }
+    @Test public void profileBackupSeparatesDevicesAndRejectsGlobalSettings()throws Exception{
+        JSONObject portrait=obj("size",27,"margin",5,"marginRight",7,"outerSplit",1,"motion",1,"columns",1);
+        JSONObject landscape=obj("size",34,"columns",2,"leading",165,"pageMargin",4,"motion",2);
+        JSONObject style=Fiction.style(obj("portrait",portrait,"landscape",landscape,"rotation",2));
+        db.novelStyle("ns",style);
+        db.novelStyle("phone",Fiction.style(obj("portrait",obj("size",22))));
+        JSONObject backup=db.backup(true);
+        db.novelStyle("ns",obj());db.restore(backup,true,true);
+        JSONObject saved=db.novelStyle("ns");
+        assertEquals(27,saved.getJSONObject("portrait").getInt("size"));
+        assertEquals(165,saved.getJSONObject("landscape").getInt("leading"));
+        assertEquals(22,db.novelStyle("phone").getJSONObject("portrait").getInt("size"));
+        assertFalse(Fiction.style(obj("columns",2)).has("portrait"));
+        for(String bad:Arrays.asList("rotation","inset","orientation","night","portrait","volume"))
+            assertThrows(IllegalArgumentException.class,()->Fiction.style(obj("portrait",obj(bad,1))));
+        assertThrows(IllegalArgumentException.class,()->Fiction.style(obj("landscape",obj("size",100))));
+        assertThrows(IllegalArgumentException.class,()->Fiction.style(obj("portrait","bad")));
+    }
+    @Test public void checkpointRecoversExactOffsetAndCanBeUndoneAfterRestart()throws Exception{
+        String id=v.edition.book.id;
+        try(Fiction.Session a=db.novels.new Session("phone");Fiction.Session b=db.novels.new Session("ns")){
+            JSONObject phone=open(a);
+            long first=save(a,phone,2,13254,0).getLong("rev");
+            JSONObject ns=open(b);
+            assertTrue(save(b,ns,2,13254,first).getBoolean("unchanged"));
+            assertTrue(db.checkpoints(id).isEmpty());
+            long base=save(b,ns,0,1,first).getLong("rev");
+            assertEquals(1,db.checkpoints(id).size());
+            assertEquals("phone",db.checkpoints(id).get(0).getString("device"));
+            assertFalse(db.backup(false).toString().contains("checkpoints"));
+            assertFalse(db.backup(true).toString().contains("checkpoints"));
+            db.recoverPosition(id,base,first);
+            assertEquals(13254,db.last(id).getInt("offset"));
+            assertTrue(save(b,ns,0,3,base).getBoolean("conflict"));
+            assertEquals(13254,open(a).getInt("offset"));
+            assertThrows(IllegalArgumentException.class,()->db.recoverPosition(id,base,first));
+            assertEquals("ns",db.checkpoints(id).get(0).getString("device"));
+            assertEquals(base,db.checkpoints(id).get(0).getLong("rev"));
+            assertEquals(13254,db.last(id).getInt("offset"));
+        }
+        Library reopened=new Library(root,db.engine);
+        assertEquals(1,reopened.checkpoints(id).size());
+        reopened.recoverPosition(id,reopened.revision(id),reopened.checkpoints(id).get(0).getLong("rev"));
+        assertEquals(1,reopened.last(id).getInt("offset"));
+        assertEquals(13254,reopened.checkpoints(id).get(0).getInt("offset"));
+        reopened.change(Collections.singletonList(id),"history",true);
+        assertTrue(reopened.checkpoints(id).isEmpty());
+        assertEquals(1,reopened.position(reopened.anyVolume(v.id)).getInt("offset"));
+    }
+    @Test public void scrollingDoesNotDisplaceJumpOriginOrRecordFailedWrites()throws Exception{
+        String id=v.edition.book.id;
+        try(Fiction.Session a=db.novels.new Session("ns")){
+            JSONObject open=open(a);
+            save(a,open,2,13254,0);
+            long before=save(a,open,2,13314,db.revision(id)).getLong("rev");
+            a.request(obj("job","save","token",open.get("token"),"part",2,"offset",13550,"base",before,"jump",true));
+            for(int i=1;i<=16;i++)save(a,open,2,13550+i,db.revision(id));
+            assertEquals(13565,db.checkpoints(id).get(0).getInt("offset"));
+            assertTrue(db.checkpoints(id).stream().anyMatch(p->p.optLong("rev")==before));
+            int count=db.checkpoints(id).size();assertTrue(count<=4);
+            assertTrue(save(a,open,2,13900,before).getBoolean("conflict"));
+            assertEquals(count,db.checkpoints(id).size());
+            assertThrows(IllegalArgumentException.class,()->db.recoverPosition(id,db.revision(id),-1));
+            assertEquals(13566,db.last(id).getInt("offset"));
+        }
+    }
     @Test public void novelRotationIsLocalToEachReaderAndSurvivesRestore()throws Exception{
         assertFalse(Fiction.style(obj("orientation",1)).has("rotation"));
         assertEquals(0,Fiction.style(obj("rotation",0)).getInt("rotation"));

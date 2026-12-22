@@ -445,7 +445,7 @@ final class Studio extends Ui {
     void history(){
         boolean read=page.equals("history");
         LinearLayout title=top(read?"阅读记录":"最近添加");
-        if(read&&!recent().isEmpty())link(title,"清空",()->confirm("清空阅读记录","仅移除继续阅读和历史列表，各卷位置与书签保留。","清空",()->{
+        if(read&&!recent().isEmpty())link(title,"清空",()->confirm("清空阅读记录","清除继续阅读、历史列表和位置保险，各卷进度与书签保留。","清空",()->{
             List<String> ids=new ArrayList<>();for(JSONObject b:recent())ids.add(id(b));
             mutate(()->lib.change(ids,"history",true),null);
         }));
@@ -457,7 +457,8 @@ final class Studio extends Ui {
             space(row,13,0);LinearLayout info=group(row,false,0);flex(info);
             line(info,title(b),17,fg);if(read)progressText.put(id(b),note(info,description(last(b))));else note(info,b.optString("original"));
             click(info,()->{if(read)read(last(b));else open(b);});
-            if(read)link(row,"移除",()->change(id(b),"history",true));
+            if(read)link(row,"移除",()->confirm("移除这本书的阅读记录？","同时清除位置保险，各卷进度与书签保留。","移除",
+                    ()->change(id(b),"history",true)));
             else click(row,()->open(b));
         }
     }
@@ -641,6 +642,7 @@ final class Studio extends Ui {
         }
         heading(content,"管理");
         LinearLayout manage=tile(content);
+        setting(manage,"阅读位置保险","找回进度",()->recovery(id));
         setting(manage,"应用内书名",title(b),()->input("修改显示名","留空恢复目录名",title(b),false,t->change(id,"name",t)));
         setting(manage,"书单",b.optString("group","未分组"),()->setGroup(Collections.singletonList(id)));
         if(!novel){
@@ -658,6 +660,48 @@ final class Studio extends Ui {
         setting(manage,"解除作品关联","保留原书",()->unlink(Collections.singletonList(id))).setTextColor(alert);
     }
 
+    private String recoveryLabel(JSONObject point){
+        if(point.has("offset"))return place(point)+" · 章内 "+(int)(point.optDouble("y")*100)+"%";
+        String label=description(point);
+        return point.optDouble("y")>0?label+" · 页内 "+(int)(point.optDouble("y")*100)+"%":label;
+    }
+    private void recovery(String id){
+        List<JSONObject> saved=new ArrayList<>();
+        JSONObject current=obj();
+        store.submit(()->{
+            synchronized(lib){
+                put(current,"rev",lib.revision(id));put(current,"point",copy(lib.last(id)));
+                saved.addAll(lib.checkpoints(id));
+            }
+        },error->{
+            if(!live()||!page.equals("detail")||!id.equals(focus))return;
+            if(!error.isEmpty()){toast(error);return;}
+            JSONObject latest=object(current,"point");
+            long base=current.optLong("rev");
+            ScrollView scroll=new ScrollView(a);
+            LinearLayout box=group(null,false,0);padding(box,22,8);scroll.addView(box);
+            if(latest.has("vol"))label(box,"当前  "+recoveryLabel(latest),14,accent,true);
+            note(box,saved.isEmpty()?"暂无可恢复的位置。翻页或跳转后，手机会保留之前的位置。":
+                    "手机保存两端最近的阅读位置，最多 "+Library.CHECKPOINT_LIMIT+" 条。");
+            AlertDialog popup=dialog("阅读位置保险").setView(scroll).setNegativeButton("关闭",null).create();
+            java.text.DateFormat format=new java.text.SimpleDateFormat("MM月dd日 HH:mm:ss",Locale.CHINA);
+            for(JSONObject previous:saved){
+                String when=format.format(new Date(previous.optLong("time")))+"  ·  "+
+                        ("ns".equals(previous.optString("device"))?"NS2":"手机");
+                String where=recoveryLabel(previous);
+                LinearLayout item=group(box,false,7);padding(item,12,10);
+                item.setBackground(round(tint,13));
+                label(item,where,15,fg,true);note(item,when);
+                click(item,()->{
+                    popup.dismiss();
+                    confirm("恢复到这个位置？",where+"\n"+when+"\n\n将更新双端续读位置，当前进度也会保留。","恢复",
+                            ()->mutate(()->lib.recoverPosition(id,base,previous.optLong("rev")),
+                            ()->toast("已恢复阅读位置")));
+                });
+            }
+            popup.show();
+        });
+    }
     void gridVolumes(JSONObject b,List<JSONObject> volumes){
         int columns=width()>620?5:3;
         LinearLayout row=null;
@@ -714,7 +758,7 @@ final class Studio extends Ui {
             info.append("\n\n");
         }
         AlertDialog.Builder popup=dialog(progress?"各卷进度":"原始文件 · 只读").setMessage(info);
-        if(progress)popup.setPositiveButton("重置整部作品", (d,n)->confirm("重置全部版本的进度？","所有卷的续读点与阅读记录将清除。书签、收藏和原书保留。","重置",()->change(book,"reset",true)));
+        if(progress)popup.setPositiveButton("重置整部作品", (d,n)->confirm("重置全部版本的进度？","所有卷的续读点、阅读记录和位置保险将清除。书签、收藏和原书保留。","重置",()->change(book,"reset",true)));
         popup.show();
     }
     void relations(JSONObject b){

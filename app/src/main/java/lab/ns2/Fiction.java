@@ -85,7 +85,22 @@ final class Fiction {
             }finally{release(n);}
         }
     }
+    // Only geometry and page animation vary with the effective reading direction.
+    // Never apply a saved screen rotation or a device setting from a profile.
+    private static final List<String> LAYOUT=Arrays.asList("size","line","leading","spacing","paragraph",
+            "rowSpace","pageMargin","margin","marginRight","outerSplit","indent","align","heading",
+            "top","bottom","columns","divider","gap","motion");
     static JSONObject style(JSONObject raw){
+        JSONObject result=styleFields(raw);
+        for(String side:Arrays.asList("landscape","portrait")){
+            if(!raw.has(side))continue;
+            JSONObject profile=raw.optJSONObject(side);
+            require(profile!=null&&LAYOUT.containsAll(keys(profile)),"横竖屏排版参数无效");
+            put(result,side,styleFields(profile));
+        }
+        return result;
+    }
+    private static JSONObject styleFields(JSONObject raw){
         JSONObject sanitized=obj();
         String[] names={"size","line","spacing","margin","columns","theme","font","indent","paragraph",
                 "top","bottom","gap","heading","align","divider","motion","left","zone","pinch",
@@ -213,7 +228,7 @@ final class Fiction {
                     int percent=end?100:Math.min(99,(int)(100L*(c.start+offset)/book.length));
                     JSONObject point=obj("book",id,"edition",volume.edition.id,"vol",volume.id,"page",p.chapter+1,
                             "total",book.chapters.size(),"stamp",volume.stamp,"end",end,"y",(double)offset/c.size,
-                            "encoding",book.encoding,"offset",offset,"percent",percent);
+                            "encoding",book.encoding,"offset",offset,"percent",percent,"jump",input.optBoolean("jump"));
                     synchronized(library){
                         long base=input.optLong("base",-1);
                         if(base!=library.revision(id))return put(state(id),"conflict",true);
