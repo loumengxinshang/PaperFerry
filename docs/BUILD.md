@@ -1,8 +1,8 @@
 # 从源码构建 2.1.0
 
-[下载 2.0.7](https://github.com/loumengxinshang/PaperFerry/releases/tag/v2.0.7) · [校验安装包](#校验安装包) · [更新记录](../CHANGELOG.md)
+[下载 2.1.0](https://github.com/loumengxinshang/PaperFerry/releases/tag/v2.1.0) · [校验安装包](#校验安装包) · [更新记录](../CHANGELOG.md)
 
-本分支为 2.1.0，应用 ID 为 `lab.ns2.browser`，版本码为 `37`。最低 Android 8.0（API 26），目标 API 35。
+纸渡 2.1.0 的应用 ID 为 `lab.ns2.browser`，版本码为 `37`。最低 Android 8.0（API 26），目标 API 35。
 
 工程使用 JDK 21、Gradle 8.9、Android Gradle Plugin 8.7.3、Android SDK 35 和 Build Tools 34.0.0。设置 JAVA_HOME、ANDROID_HOME，并将 JDK 的 bin 目录加入 PATH。首次使用 Wrapper 需要获取 Gradle 和构建依赖。离线时要事先备齐这些依赖，运行模拟测试还需要 Robolectric 对应的 Android 运行库。
 
@@ -33,16 +33,16 @@ Get-FileHash -Algorithm SHA256 .\dist\PaperFerry-v2.1.0.apk
 
 ## 校验安装包
 
-以下以已发布的 2.0.7 为例。请在[对应版本的发布页](https://github.com/loumengxinshang/PaperFerry/releases)下载 APK 和 `SHA256SUMS.txt`，放在同一目录。用 PowerShell 计算 APK 的 SHA-256，并与清单里**同名文件**的记录比对。
+以下以已发布的 2.1.0 为例。请在[对应版本的发布页](https://github.com/loumengxinshang/PaperFerry/releases)下载 APK 和 `SHA256SUMS.txt`，放在同一目录。用 PowerShell 计算 APK 的 SHA-256，并与清单里**同名文件**的记录比对。
 
 ```powershell
-Get-FileHash -Algorithm SHA256 .\PaperFerry-v2.0.7.apk
+Get-FileHash -Algorithm SHA256 .\PaperFerry-v2.1.0.apk
 Get-Content -LiteralPath .\SHA256SUMS.txt
 ```
 
-2.0.7 正式版 APK 的 SHA-256 为 `d465253a7b3ca77ce05f8f799787329ab3e0b20b6d7a08b1d6bed2c8faabbf09`。
+2.1.0 正式版 APK 的 SHA-256 为 `153026059e5ebb87948a7aa353250c03ce724a0b83c3ccf94141af4c6df29565`。
 
-有 Android SDK 的用户还可运行 `apksigner verify --verbose --print-certs PaperFerry-v2.0.7.apk`。正式包的应用 ID 为 `lab.ns2.browser`，原签名证书的 SHA-256 为 `31304bd2ca1d8220c02157b2ec09d6219eeba5eedc7aaeb83a03ffad4f648a89`。签名或文件校验不符时，请保留现有应用与数据，重新核对下载来源。
+有 Android SDK 的用户还可运行 `apksigner verify --verbose --print-certs PaperFerry-v2.1.0.apk`。正式包的应用 ID 为 `lab.ns2.browser`，原签名证书的 SHA-256 为 `31304bd2ca1d8220c02157b2ec09d6219eeba5eedc7aaeb83a03ffad4f648a89`。签名或文件校验不符时，请保留现有应用与数据，重新核对下载来源。
 
 ## 准备发布文件
 

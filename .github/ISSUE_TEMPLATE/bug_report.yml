@@ -13,7 +13,7 @@ body:
     attributes:
       label: 纸渡版本
       description: 在手机「设置」中查看。升级后才出现的问题，可同时写明旧版本。
-      placeholder: "例如 2.0.4 升级到 2.0.7"
+      placeholder: "例如 2.0.7 升级到 2.1.0"
     validations:
       required: true
   - type: dropdown

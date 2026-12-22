@@ -6,7 +6,7 @@
 
 **Keep your books on your phone. Pick up where you left off on Switch 2.**
 
-[**Download v2.0.7 for Android**](https://github.com/loumengxinshang/PaperFerry/releases/download/v2.0.7/PaperFerry-v2.0.7.apk) · [User guide in Chinese](docs/使用指南.md) · [Changelog](CHANGELOG.md) · [中文](README.md)
+[**Download v2.1.0 for Android**](https://github.com/loumengxinshang/PaperFerry/releases/download/v2.1.0/PaperFerry-v2.1.0.apk) · [User guide in Chinese](docs/使用指南.md) · [Changelog](CHANGELOG.md) · [中文](README.md)
 
 </div>
 
@@ -23,11 +23,13 @@ Read your own **comics and novels** on Android, then pick up on a Nintendo Switc
 Install the APK on Android 8.0 or later. Tap **＋** in the top right of 我的书房 (Home) and choose a folder. PaperFerry sorts comics and novels automatically, even in a mixed folder. For phone-only reading, leave the service off.
 
 - **Comics** · Open a PDF or a folder of JPEG, PNG or WebP images. Select a title and volume. Tap the center to switch between single pages, spreads and vertical scrolling, or rotate the page. [Comic controls](docs/使用指南.md#常用操作)
-- **Novels** · Open a TXT file or a DRM-free, reflowable EPUB from 书库 → 小说 → 打开小说文件 (Library → Novels → Open file). Browse chapters, bookmark passages and adjust text size and spacing. The default layout switches from two columns to one on narrow screens. [Novel controls](docs/使用指南.md#小说阅读)
+- **Novels** · Open a TXT file or a DRM-free, reflowable EPUB from 书库 → 小说 → 打开小说文件 (Library → Novels → Open file). Browse chapters, bookmark passages and adjust text size and spacing. Rotate the page in either direction. Novels default to two columns in landscape and one in portrait. [Novel controls](docs/使用指南.md#小说阅读)
 
-Each device remembers its own layout. Choose 继续阅读 (Continue reading) to resume at your saved comic page or passage. Only use files you have permission to read.
+Each device saves separate portrait and landscape layouts. Choose 继续阅读 (Continue reading) to resume at your saved comic page or passage. To undo an accidental jump, open the title on your phone and select 管理 → 阅读位置保险 (Manage → Reading position history). Only use files you have permission to read.
 
 ## Connect a Switch 2 in three steps
+
+For guided setup, tap **第一次连接 Switch 2？查看引导** on the phone’s home screen. The guide shows the proxy settings and tracks the connection. Reopen it under 服务 → 连接向导 (Service → Connection guide) or follow the steps below.
 
 ### 1. Find your phone’s hotspot gateway
 

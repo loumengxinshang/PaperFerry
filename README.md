@@ -6,7 +6,7 @@
 
 **手机装书，Switch 2 接着读。**
 
-[**下载 Android 版 v2.0.7**](https://github.com/loumengxinshang/PaperFerry/releases/download/v2.0.7/PaperFerry-v2.0.7.apk)　·　[使用指南](docs/使用指南.md)　·　[更新记录](CHANGELOG.md)　·　[English](README.en.md)
+[**下载 Android 版 v2.1.0**](https://github.com/loumengxinshang/PaperFerry/releases/download/v2.1.0/PaperFerry-v2.1.0.apk)　·　[使用指南](docs/使用指南.md)　·　[更新记录](CHANGELOG.md)　·　[English](README.en.md)
 
 </div>
 
@@ -25,9 +25,11 @@
 - **漫画**　支持 PDF、JPG、PNG、WebP 图片目录和条漫。点作品选卷，阅读时点中央切换单页、双页、上下连读或旋转画面。[漫画操作](docs/使用指南.md#常用操作)
 - **小说**　支持 TXT 和无加密、可重排的 EPUB。想单独打开一本，点「书库 → 小说 → 打开小说文件」。可按章跳转、添加书签、调字号和行距。横屏默认双栏，竖屏默认单栏，两端各自记住横竖屏排版。[小说操作与手柄按键](docs/使用指南.md#小说阅读)
 
-两端分别记住排版。手机上读到一半，换到主机点「继续阅读」，就能从已保存的漫画页或小说段落接着读。请自备有权阅读的文件。
+手机上读到一半，换到主机点「继续阅读」，就能从已保存的漫画页或小说段落接着读。跳错页时，可在手机「作品详情 → 管理 → [阅读位置保险](docs/使用指南.md#阅读位置保险)」找回之前的位置。请自备有权阅读的文件。
 
 ## 三步连上 Switch 2
+
+第一次连接，可以在手机首页点 **「第一次连接 Switch 2？查看引导」**，跟着图示填写代理并查看连接进度。以后从「服务 → 连接向导」重看，也可以按下面三步手动设置。
 
 ### 1. 手机开热点，找出新增的地址
 
