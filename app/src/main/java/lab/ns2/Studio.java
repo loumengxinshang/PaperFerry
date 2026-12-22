@@ -19,6 +19,7 @@ import static java.nio.charset.StandardCharsets.UTF_8;
 final class Studio extends Ui {
     final MainActivity main;
     final TimePanel times=new TimePanel(this);
+    final AboutPage about=new AboutPage(this);
     final SharedPreferences options;
     final LinearLayout root,content,bar;
     final ScrollView scroll;
@@ -236,6 +237,7 @@ final class Studio extends Ui {
         progressText.clear();heroProgress=null;volumeProgress=null;times.reset();
         if(!live())return;
         theme();bars(root);root.setBackgroundColor(bg);bar.setBackgroundColor(nav);bar.setElevation(dp(5));
+        if(!page.equals("about"))about.dismiss();
         services.clear();scanState=null;results=null;destination=null;
         int side=Math.max(18,(width()-760)/2);
         content.setPadding(dp(side),dp(15),dp(side),dp(30));
@@ -268,6 +270,7 @@ final class Studio extends Ui {
             case "remote":services.remote();break;
             case "guide":services.wizard.show();break;
             case "settings":settings();break;
+            case "about":about.show();break;
             case "time":times.panel(false);break;
             case "bookTime":times.panel(true);break;
             case "preferences":preferences();break;
@@ -1005,8 +1008,7 @@ final class Studio extends Ui {
         heading(content,"高级");
         LinearLayout advanced=tile(content);
         toggle(advanced,"打开应用时启动服务","autoStart",false);
-        setting(advanced,"纸渡 PaperFerry",LabServer.VERSION,()->dialog("纸渡 PaperFerry").setIcon(R.drawable.pf_brand)
-                .setMessage("让故事抵达另一块屏幕。\n\n本地优先的跨设备阅读应用。用手机管理私人书库，在手机或掌机上继续阅读。\n\n版本 "+LabServer.VERSION+"\n\n书架使用明文 HTTP，没有独立密码。请只在可信个人热点上开启，读完停止服务。").show());
+        setting(tile(content),"关于纸渡",LabServer.VERSION,()->go("about"));
     }
     void modules(){
         String[] flags={"hero","recent","added","timeCard"};

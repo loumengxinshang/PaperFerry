@@ -183,6 +183,7 @@ class Ui {
                     case "add":c.drawLine(12,4,12,20,p);c.drawLine(4,12,20,12,p);break;
                     case "close":c.drawLine(5,5,19,19,p);c.drawLine(5,19,19,5,p);break;
                     case "back":path.moveTo(14,5);path.lineTo(7,12);path.lineTo(14,19);break;
+                    case "external":c.drawLine(5,19,19,5,p);path.moveTo(6,5);path.lineTo(19,5);path.lineTo(19,18);break;
                     case "chevron":path.moveTo(9,5);path.lineTo(16,12);path.lineTo(9,19);break;
                     case "search":c.drawCircle(10.5f,10.5f,6.7f,p);c.drawLine(15.5f,15.5f,21,21,p);break;
                     case "list":for(int i=0;i<3;i++){c.drawLine(8,5+i*7,21,5+i*7,p);c.drawPoint(3,5+i*7,p);}break;

@@ -54,6 +54,10 @@ public final class MainActivity extends Activity {
         }
     }
     @Override protected void onPause(){db.log.phone("phone","pause");ui.removeCallbacks(tick);studio.services.wizard.pause();super.onPause();}
+    @Override protected void onDestroy(){
+        if(studio!=null)studio.about.dismiss();
+        super.onDestroy();
+    }
     @Override public void onBackPressed(){if(!studio.back())super.onBackPressed();}
     void launch(Intent intent){
         try{
