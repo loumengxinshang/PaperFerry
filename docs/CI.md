@@ -11,6 +11,7 @@
 ```sh
 ./gradlew --continue :app:assembleRelease :app:lintRelease :app:testDebugUnitTest
 node scripts/check_web.cjs
+python3 -B -m unittest discover -s scripts -p test_maintenance.py -v
 python3 scripts/ci_summary.py
 ```
 
@@ -21,6 +22,7 @@ Windows PowerShell 用 `.\gradlew.bat` 和 `python -X utf8` 替换 `./gradlew` �
 ```sh
 ./gradlew --continue -PfullTests=true :app:assembleRelease :app:lintRelease :app:testDebugUnitTest
 node scripts/check_web.cjs
+python3 -B -m unittest discover -s scripts -p test_maintenance.py -v
 python3 scripts/ci_summary.py
 ```
 
@@ -69,6 +71,15 @@ Java 测试使用 JUnit 4.13.2 与 Robolectric 4.14.1。临时书库、合成内
 | `outputs/apk/release/app-release-unsigned.apk` | 未签名构建 |
 
 `--continue` 让互不依赖的 Gradle 任务继续执行，失败状态仍保留。网页回归也会在 Android 任务失败后尝试执行。汇总脚本会拒绝空测试、失败、跳过、缺失或无法解析的报告，以及没有命中的覆盖率数据。用报告寻找未覆盖的业务路径，不用无意义断言追求百分比。
+
+### 如何处理失败的检查
+
+| 首个异常 | 维护者的处理方式 |
+| --- | --- |
+| Gradle Wrapper 的 SHA-256 不匹配 | 暂停合并。先对照 [Gradle 官方校验值](https://gradle.org/release-checksums/) 核实 JAR 和发行包，再检查 JDK、Android Gradle Plugin 兼容性。经确认升级时同步变更版本和校验值，不能删除校验步骤。 |
+| Maven 下载依赖返回 HTTP 429 | 核对请求的仓库和组件，等限流解除后重跑失败的作业。若仍失败，保留日志排查缓存和上游状态。不要反复重试或降级测试要求。 |
+| CodeQL 显示缺少分析配置 | 比对主线和 PR 的语言列表及提交号。新语言刚加入默认分析时，较早的 PR 可能没有相应任务。核实新配置生效并取得完整扫描结果后再合并。 |
+| 汇总显示报告缺失 | 从第一个失败步骤排查。依赖下载、编译或测试执行器启动失败都可能导致后续没有 XML，单独重跑汇总不会修复原始错误。 |
 
 ## 触发、权限与用量
 
