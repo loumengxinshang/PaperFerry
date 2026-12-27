@@ -1,0 +1,118 @@
+name: PaperFerry CI
+
+on:
+  push:
+    branches: [main]
+    paths-ignore:
+      - '*.md'
+      - 'docs/**'
+      - '.github/ISSUE_TEMPLATE/**'
+      - '.github/PULL_REQUEST_TEMPLATE.md'
+  pull_request:
+    paths-ignore:
+      - '*.md'
+      - 'docs/**'
+      - '.github/ISSUE_TEMPLATE/**'
+      - '.github/PULL_REQUEST_TEMPLATE.md'
+  workflow_dispatch:
+    inputs:
+      full_tests:
+        description: 完整测试（增加并发保存和阅读时长压力测试）
+        type: boolean
+        required: true
+        default: true
+
+permissions:
+  contents: read
+
+concurrency:
+  group: paperferry-ci-${{ github.ref }}-${{ github.event_name == 'workflow_dispatch' && 'manual' || 'auto' }}
+  cancel-in-progress: true
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: ${{ inputs.full_tests && 40 || 25 }}
+    env:
+      CACHE_PATHS: |
+        ~/.gradle/wrapper/dists
+        ~/.gradle/caches/modules-2
+        ~/.m2/repository/org/robolectric/android-all-instrumented
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Verify Gradle 8.9 wrapper
+        run: echo '498495120a03b9a6ab5d155f5de3c8f0d986a449153702fb80fc80e134484f17  gradle/wrapper/gradle-wrapper.jar' | sha256sum --check -
+
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        id: node
+        with:
+          node-version: '22'
+          package-manager-cache: false
+
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: '21'
+
+      - name: Ensure Android SDK 35 and Build Tools 34.0.0
+        run: |
+          if [[ ! -f "$ANDROID_HOME/platforms/android-35/android.jar" || ! -x "$ANDROID_HOME/build-tools/34.0.0/aapt2" ]]; then
+            "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-35" "build-tools;34.0.0"
+          fi
+
+      - name: Restore Gradle and Robolectric dependencies
+        id: deps
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ env.CACHE_PATHS }}
+          key: paperferry-linux-jdk21-v1-${{ hashFiles('**/*.gradle', 'gradle.properties', 'gradle/wrapper/gradle-wrapper.properties') }}
+          restore-keys: paperferry-linux-jdk21-v1-
+
+      - name: Build unsigned APK, run Android Lint, JUnit, Robolectric and JaCoCo
+        id: android
+        env:
+          FULL_TESTS: ${{ github.event_name == 'workflow_dispatch' && inputs.full_tests || false }}
+        run: |
+          ./gradlew --no-daemon --console=plain --continue --stacktrace \
+            "-PfullTests=$FULL_TESTS" :app:assembleRelease :app:lintRelease :app:testDebugUnitTest
+
+      - name: Check JavaScript syntax and run offline web regressions
+        if: ${{ !cancelled() && steps.node.outcome == 'success' }}
+        run: node scripts/check_web.cjs
+
+      - name: Summarize tests, lint and coverage
+        if: ${{ !cancelled() && steps.android.outcome != 'skipped' }}
+        run: python3 scripts/ci_summary.py
+
+      - name: Upload available reports even on failure
+        if: ${{ !cancelled() && steps.android.outcome != 'skipped' }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: paperferry-reports
+          retention-days: 3
+          if-no-files-found: error
+          path: |
+            app/build/test-results/testDebugUnitTest/*.xml
+            app/build/reports/tests/testDebugUnitTest/
+            app/build/reports/jacoco/debugCoverage/
+            app/build/reports/lint-results-release.*
+            app/build/reports/web/junit.xml
+
+      - name: Upload unsigned test build
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: paperferry-unsigned-apk
+          path: app/build/outputs/apk/release/app-release-unsigned.apk
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 3
+
+      - name: Save dependency cache from main only
+        if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.deps.outputs.cache-hit != 'true' }}
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ env.CACHE_PATHS }}
+          key: ${{ steps.deps.outputs.cache-primary-key }}

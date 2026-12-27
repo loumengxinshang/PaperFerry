@@ -1,4 +1,5 @@
 apply plugin: 'com.android.application'
+apply plugin: 'jacoco'
 
 android {
     namespace 'lab.ns2'
@@ -35,10 +36,44 @@ dependencies {
     testImplementation 'junit:junit:4.13.2'
     testImplementation 'org.robolectric:robolectric:4.14.1'
 }
+jacoco { toolVersion = '0.8.12' }
+
+def testProperties = [
+    'robolectric.dependency.repo.url': 'https://repo.maven.apache.org/maven2',
+    'java.awt.headless': 'true',
+    'user.timezone': 'UTC',
+    'paperferry.fullTests': providers.gradleProperty('fullTests').orElse('false').get()
+]
+if (project.hasProperty('labTestHome')) testProperties['user.home'] = project.property('labTestHome')
+
 tasks.withType(Test).configureEach {
-    systemProperty 'robolectric.dependency.repo.url', 'https://repo.maven.apache.org/maven2'
+    systemProperties testProperties
+    maxHeapSize = '1536m'
+    jvmArgs '--add-opens=java.base/java.io=ALL-UNNAMED'
+    testLogging {
+        events 'failed', 'skipped'
+        exceptionFormat 'full'
+    }
+    jacoco {
+        // Robolectric loads app classes through its sandbox class loader.
+        includeNoLocationClasses = true
+        includes = ['lab.ns2.*']
+    }
+    if (name == 'testDebugUnitTest') finalizedBy 'debugCoverage'
     ['https.proxyHost','https.proxyPort','http.proxyHost','http.proxyPort'].each { key ->
         if(System.getProperty(key)) systemProperty key, System.getProperty(key)
+    }
+}
+
+tasks.register('debugCoverage', JacocoReport) {
+    // A dependency on the test task would suppress this finalizer on assertion failures.
+    mustRunAfter 'testDebugUnitTest'
+    executionData file("$buildDir/jacoco/testDebugUnitTest.exec")
+    classDirectories.from(tasks.named('compileDebugJavaWithJavac', JavaCompile).flatMap { it.destinationDirectory })
+    sourceDirectories.from(android.sourceSets.main.java.srcDirs)
+    reports {
+        xml.required = true
+        html.required = true
     }
 }
 
@@ -48,10 +83,19 @@ tasks.register('smokeJvm', JavaExec) {
     dependsOn { unit.get().classpath }
     classpath = files(provider { unit.get().classpath })
     mainClass = 'org.junit.runner.JUnitCore'
-    args 'lab.ns2.PublicReaderTest', 'lab.ns2.ImportTest', 'lab.ns2.FolderTest', 'lab.ns2.Reader151Test', 'lab.ns2.NovelTest', 'lab.ns2.GuideTest', 'lab.ns2.AboutTest'
-    jvmArgs '-Djava.awt.headless=true', '-Dstdout.encoding=UTF-8', '--add-opens=java.base/java.io=ALL-UNNAMED'
+    doFirst {
+        def classes = []
+        unit.get().testClassesDirs.asFileTree.matching {
+            include '**/*Test.class'
+            exclude '**/*$*'
+        }.visit { f ->
+            if (!f.directory) classes.add(f.relativePath.pathString.replace('/', '.').replaceFirst(/\.class$/, ''))
+        }
+        if (!classes) throw new GradleException('No JUnit test classes found')
+        args classes.sort()
+    }
+    jvmArgs '-Dstdout.encoding=UTF-8', '--add-opens=java.base/java.io=ALL-UNNAMED'
     maxHeapSize = '1536m'
     workingDir = projectDir
-    systemProperty 'robolectric.dependency.repo.url', 'https://repo.maven.apache.org/maven2'
-    if (project.hasProperty('labTestHome')) systemProperty 'user.home', project.property('labTestHome')
+    systemProperties testProperties
 }
