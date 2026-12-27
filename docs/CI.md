@@ -11,6 +11,7 @@
 ```sh
 ./gradlew --continue :app:assembleRelease :app:lintRelease :app:testDebugUnitTest
 node scripts/check_web.cjs
+python3 -B -m unittest discover -s scripts -p test_maintenance.py -v
 python3 scripts/ci_summary.py
 ```
 
@@ -21,6 +22,7 @@ Windows PowerShell 用 `.\gradlew.bat` 和 `python -X utf8` 替换 `./gradlew` �
 ```sh
 ./gradlew --continue -PfullTests=true :app:assembleRelease :app:lintRelease :app:testDebugUnitTest
 node scripts/check_web.cjs
+python3 -B -m unittest discover -s scripts -p test_maintenance.py -v
 python3 scripts/ci_summary.py
 ```
 

@@ -2,7 +2,7 @@
 
 [仓库](https://github.com/loumengxinshang/PaperFerry) · [反馈](https://github.com/loumengxinshang/PaperFerry/issues/new/choose) · [PR](https://github.com/loumengxinshang/PaperFerry/pulls) · [Actions](https://github.com/loumengxinshang/PaperFerry/actions) · [最新版](https://github.com/loumengxinshang/PaperFerry/releases/latest) · [CI 检查](CI.md) · [打包](BUILD.md)
 
-以下是维护流程。仓库中的配置要进入默认分支才能由 GitHub 读取。标签、看板、里程碑、分支规则和安全开关另外设置。先核对远程状态，所有远程写入须有负责人授权。
+日常维护先看[未关闭问题](https://github.com/loumengxinshang/PaperFerry/issues?q=is%3Aissue%20is%3Aopen)、[版本里程碑](https://github.com/loumengxinshang/PaperFerry/milestones)和[主线检查](https://github.com/loumengxinshang/PaperFerry/actions/workflows/ci.yml?query=branch%3Amain)。仓库文件与远程设置分别管理。先核对实际状态，所有远程写入须有负责人授权。
 
 ## 日常操作速查
 
@@ -73,7 +73,9 @@ python scripts/github_ops.py project
 
 ## Projects 看板
 
-先在仓库 Settings → General → Features 启用 Projects 入口，再检查个人已有看板。脚本仅用于新建并关联「纸渡 PaperFerry」，保留新看板的默认选项 ID，配置六种状态与「模块」字段。若已存在同名看板、权限不足或创建中途失败，先检查已有对象，不重复创建。已有看板按下表人工核对即可。保持私有，公开须另行确认。
+维护者从仓库的 Projects 进入「纸渡 PaperFerry」。用「开发看板」按状态跟踪任务，用「版本进度」按 Milestone 查看交付范围。看板私有，普通读者可通过公开的 Issues 和 Milestones 了解进度。无需另建同名看板。
+
+首次配置其他环境时，先在 Settings → General → Features 启用 Projects 并核对已有项目。创建工具只初始化新看板和模块字段，保留默认状态选项的 ID。若创建中途失败，先核对已有对象，切勿重复运行。视图和自动化需另外配置。
 
 | 状态 | 进入条件 |
 | --- | --- |
@@ -90,7 +92,7 @@ python scripts/github_ops.py project
 
 1. Auto-add to project 选择本仓库，过滤条件为 `is:issue is:open`。GitHub Free 每个看板仅有[一条自动加入规则](https://docs.github.com/en/issues/planning-and-tracking-with-projects/automating-your-project/adding-items-automatically)。已有 Issue 需要手动批量加入。
 2. Item added → 待评估，Item closed → 已完成，Pull request merged → 已完成。已合并 PR 通过关闭关键词带动关联 Issue 完成。未合并关闭的 PR 只表示结束审查，核对关联 Issue 后再归档。
-3. 若启用 Item reopened，目标设为待评估。关闭按拖列自动关闭 Issue 的规则，避免误操作。取消或重复的问题用相应关闭原因区分，不计为已交付功能。
+3. 重新开启的问题若仍在「已完成」，移回「待评估」。保持 Auto-close issue 关闭，避免拖动卡片误关 Issue。取消或重复的问题用相应关闭原因区分，不计为已交付功能。
 
 ## 主分支保护
 

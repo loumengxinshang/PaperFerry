@@ -2,7 +2,9 @@
 
 ## 私密报告
 
-若发现可能导致未授权访问、文件泄露、签名风险或凭据暴露的问题，请勿提交公开 Issue、PR 或完整日志。先打开[仓库安全页](https://github.com/loumengxinshang/PaperFerry/security)。若页面提供 **Report a vulnerability**，可在其中私密提交受影响版本、前置条件、脱敏的最小复现和影响。若入口尚未开放，请先通过维护者已提供的私密渠道联系。没有可用渠道时，只请求开通私密报告，不公开漏洞细节。不要提交原书、用户备份、Token、密钥或真实热点信息。
+纸渡已开启 GitHub 私密漏洞报告。请从[提交安全报告](https://github.com/loumengxinshang/PaperFerry/security/advisories/new)进入，或按下方步骤从仓库安全页进入。普通使用问题请用[分类反馈表单](https://github.com/loumengxinshang/PaperFerry/issues/new/choose)。
+
+若发现可能导致未授权访问、文件泄露、签名风险或凭据暴露的问题，请勿提交公开 Issue 或 PR。打开[仓库安全页](https://github.com/loumengxinshang/PaperFerry/security)，点击 **Report a vulnerability**，私密提交受影响版本、前置条件、脱敏的最小复现和影响。若暂时无法进入，请先通过维护者已提供的私密渠道联系，不公开漏洞细节。不要提交完整日志、原书、用户备份、Token、密钥或真实热点信息。
 
 维护者收到报告后应在隔离环境复核，记录影响版本，修复并补回归测试，协调披露时间。`security` 标签只用于已可公开的防护工作。若凭据已经泄露，首先吊销和轮换，排查日志、附件、分支和使用记录，再评估是否需要经授权清理历史。删除最新文件无法撤销泄露。
 
