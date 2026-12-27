@@ -4,6 +4,10 @@
 
 # 纸渡 PaperFerry
 
+[![最新正式版](https://img.shields.io/github/release/loumengxinshang/PaperFerry)](https://github.com/loumengxinshang/PaperFerry/releases/latest)
+[![PaperFerry CI](https://github.com/loumengxinshang/PaperFerry/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/loumengxinshang/PaperFerry/actions/workflows/ci.yml)
+[![全部发布附件下载次数](https://img.shields.io/github/downloads/loumengxinshang/PaperFerry/total)](https://github.com/loumengxinshang/PaperFerry/releases)
+
 **手机装书，Switch 2 接着读。**
 
 [**下载 Android 版 v2.2.0**](https://github.com/loumengxinshang/PaperFerry/releases/download/v2.2.0/PaperFerry-v2.2.0.apk)　·　[使用指南](docs/使用指南.md)　·　[更新记录](CHANGELOG.md)　·　[English](README.en.md)
@@ -73,5 +77,20 @@
 [下载与校验](https://github.com/loumengxinshang/PaperFerry/releases/latest) · [报告问题](https://github.com/loumengxinshang/PaperFerry/issues/new?template=bug_report.yml) · [功能建议](https://github.com/loumengxinshang/PaperFerry/issues/new?template=feature_request.yml)
 
 [构建说明](docs/BUILD.md) · [安全与隐私](SECURITY.md) · [第三方声明](THIRD_PARTY_NOTICES.md)
+
+[性能、兼容性及文档反馈](https://github.com/loumengxinshang/PaperFerry/issues/new/choose) · [参与开发](CONTRIBUTING.md) · [维护指南](docs/MAINTENANCE.md)
+
+下载徽章统计全部发布附件，含校验文件和历史归档。安装时请从[最新正式版](https://github.com/loumengxinshang/PaperFerry/releases/latest)选择 APK。反馈前请遮住个人信息，安全问题请按[私密报告说明](SECURITY.md#私密报告)处理。
+
+## 开发与测试
+
+按[测试指南](docs/CI.md)配置 JDK 21、Android SDK 和 Node.js 22。在仓库根目录运行以下命令，Windows 用 `.\gradlew.bat` 替换 `./gradlew`。
+
+```sh
+./gradlew --continue :app:assembleRelease :app:lintRelease :app:testDebugUnitTest
+node scripts/check_web.cjs
+```
+
+[GitHub Actions](https://github.com/loumengxinshang/PaperFerry/actions/workflows/ci.yml) 提供测试、覆盖率报告与未签名 APK。手动运行时勾选 `full_tests` 可增加并发和计时压力测试。
 
 纸渡是独立项目，与 Nintendo 无隶属、合作或授权关系。源码公开可查，项目未声明开源许可证。
