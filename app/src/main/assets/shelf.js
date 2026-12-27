@@ -62,7 +62,10 @@ function logicalRect(node){
         width:Math.abs(b.x-a.x),height:Math.abs(b.y-a.y)};
 }
 arrange();
-function unique(path){return path+(path.indexOf('?')<0?'?':'&')+'request='+run+'-'+now()+'-'+(++serial);}
+function unique(path){
+    var request=encodeURIComponent(run)+'-'+now()+'-'+(++serial);
+    return path+(path.indexOf('?')<0?'?':'&')+'request='+request;
+}
 function req(path,data,cb,limit){
     var xhr=new XMLHttpRequest(),done=false;
     function end(code,error){
