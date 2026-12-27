@@ -803,7 +803,8 @@ final class Library {
             List<String> fields=new ArrayList<>(Arrays.asList("book","edition","vol","page","image","y","total","end","time","rev","writer","step","device"));
             if(v.edition.book.novel)Collections.addAll(fields,"offset","stamp","percent","encoding");
             subset(p,fields);
-            require(p.optString("book").equals(book)&&p.opt("total") instanceof Number&&p.optInt("total")>=page&&p.optInt("total")<=1000000
+            require(p.optString("book").equals(book)&&p.opt("total") instanceof Number&&p.optDouble("total")==p.optInt("total")
+                    &&p.optInt("total")>=page&&p.optInt("total")<=1000000
                     &&p.optString("device").matches("ns|phone")&&p.optLong("rev")>0&&p.optLong("rev")<9000000000000000L
                     &&p.opt("end") instanceof Boolean&&p.optString("writer").matches("restore|[0-9a-f]{32}"),"无效的阅读进度");
         }
@@ -908,7 +909,9 @@ final class Library {
                 }
                 if(in.has("last")){
                     JSONObject p=in.optJSONObject("last");validatePoint(id,p,false);
-                    require(samePlace(object(positions,p.optString("vol")),p),"续读位置与卷进度不符");
+                    // verifyFiles checks positions, but applying a restore promotes last into positions.
+                    JSONObject position=object(positions,p.optString("vol"));
+                    require(samePlace(position,p)&&position.optInt("total")==p.optInt("total"),"续读位置与卷进度不符");
                 }
                 if(in.has("novelMarks"))validateNovelMarks(b,in.optJSONArray("novelMarks"));
                 require(!in.has("marks")||in.optJSONArray("marks")!=null,"书签类型无效");
