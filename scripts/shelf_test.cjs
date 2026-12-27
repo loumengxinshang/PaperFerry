@@ -20,6 +20,8 @@ function harness() {
     ctx.openVolume = (...args) => ctx.chosen.push(args);
     ctx.toast = message => ctx.warnings.push(message);
     vm.runInNewContext([
+        section('function unique(path)', 'function req('),
+        section('function reconnect()', 'function replaceSession('),
         section('function find(list,id)', '\n'),
         section('function clamp(value,a,b)', '\n'),
         section('var NOVELS=', 'function footer()'),
@@ -28,6 +30,31 @@ function harness() {
     ].join('\n'), ctx, {filename: 'shelf.js'});
     return ctx;
 }
+
+test('reconnection and page requests keep the run ID in one query parameter', () => {
+    const c = harness();
+    c.time = 500;
+    c.serial = 0;
+    c.run = '01234567-89a-4';
+    assert.equal(c.unique('/leaf?p=2'), '/leaf?p=2&request=01234567-89a-4-500-1');
+    c.run = 'part 1&section=2#end';
+    const destinations = [];
+    c.location = {replace: path => destinations.push(new URL(path, 'http://localhost'))};
+    c.reconnect();
+    assert.equal(destinations.length, 1);
+    const [shelf] = destinations;
+    assert.equal(shelf.origin, 'http://localhost');
+    assert.equal(shelf.pathname, '/shelf');
+    assert.equal(shelf.hash, '');
+    assert.deepEqual([...shelf.searchParams], [['request', c.run + '-500-2']]);
+    c.S.alive = true;
+    c.S.id = 'existing';
+    let resumed = false;
+    c.S.resumeLink = () => { resumed = true; };
+    c.reconnect();
+    assert.equal(resumed, true);
+    assert.equal(destinations.length, 1);
+});
 
 test('L/R only change default shelf actions, selection follows IDs across category reorder', () => {
     const c = harness(), s = c.S;
