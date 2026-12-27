@@ -8,12 +8,8 @@ on:
       - 'docs/**'
       - '.github/ISSUE_TEMPLATE/**'
       - '.github/PULL_REQUEST_TEMPLATE.md'
-  pull_request:
-    paths-ignore:
-      - '*.md'
-      - 'docs/**'
-      - '.github/ISSUE_TEMPLATE/**'
-      - '.github/PULL_REQUEST_TEMPLATE.md'
+  # Required checks must be reported even for a documentation-only PR.
+  pull_request: {}
   workflow_dispatch:
     inputs:
       full_tests:
@@ -82,6 +78,10 @@ jobs:
       - name: Check JavaScript syntax and run offline web regressions
         if: ${{ !cancelled() && steps.node.outcome == 'success' }}
         run: node scripts/check_web.cjs
+
+      - name: Test repository and release safeguards offline
+        if: ${{ !cancelled() && steps.android.outcome != 'skipped' }}
+        run: python3 -B -m unittest discover -s scripts -p test_maintenance.py -v
 
       - name: Summarize tests, lint and coverage
         if: ${{ !cancelled() && steps.android.outcome != 'skipped' }}

@@ -96,9 +96,9 @@ python scripts/github_ops.py project
 
 [规则模板](../.github/main-ruleset.json)默认停用，适用于公开仓库。限制删除和强推，要求通过 PR、GitHub Actions 的 `verify` 检查，所需审批数为 0。无多人审批、线性历史或强制最新分支要求。先检查仓库现有规则，避免重复叠加。
 
-**启用顺序很重要。** 当前 CI 在 PR 触发处过滤普通文档。GitHub 会让[被路径过滤的必需检查一直等待](https://docs.github.com/en/pull-requests/how-tos/merge-and-close-pull-requests/troubleshooting-required-status-checks)。先将 CI 合入主线，验证运行记录，再单独确认是否采用[可选补丁](../.github/required-pr-check.patch)。
+GitHub 会让[被路径过滤的必需检查一直等待](https://docs.github.com/en/pull-requests/how-tos/merge-and-close-pull-requests/troubleshooting-required-status-checks)。因此 CI 只在主线推送时过滤普通文档，所有 PR 都应报告 `verify`。不要为待合并的提交添加跳过 CI 的标记。
 
-1. 先执行 `git apply --check .github/required-pr-check.patch`。获准后单独执行 `git apply .github/required-pr-check.patch`，提交该变更并同步更新 CI 说明。补丁只取消 PR 的路径过滤，保留主线普通文档推送的过滤，不创建第二套检查。
+1. 首次配置或迁移仓库时先验证 CI 触发条件。修改任务名或拆分工作流前，先检查是否会让现有必需检查失去对应的任务。
 2. 在普通改动和纯文档 PR 上验证实际返回的检查名与来源。确认失败的代码无法通过检查，成功的文档 PR 可以通过。合并后再到 Settings → Rules → Rulesets 导入或按模板建立规则，核对默认分支、`verify` 和 GitHub Actions 来源。若尚未出现该检查，先只启用防删除、防强推，暂缓强制检查。
 3. 经确认后把规则从 Disabled 切换为 Active。发现误阻断时先停用新增规则或更正检查名，保留原保护，禁止绕过或伪造检查。GitHub Free 的[规则集](https://docs.github.com/en/repositories/configuring-branches-and-merges-in-your-repository/managing-rulesets/about-rulesets)可用于公开仓库。
 

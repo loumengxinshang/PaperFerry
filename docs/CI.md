@@ -28,6 +28,8 @@ python3 scripts/ci_summary.py
 
 调试单个场景可以运行 `./gradlew :app:testDebugUnitTest --tests lab.ns2.ShelfHttpTest` 或 `node scripts/shelf_test.cjs`。筛选后 JVM 报告仅反映本次选择，提交前重新执行常规检查。汇总脚本读取已有文件，不会启动测试。
 
+两种模式还会在独立步骤执行 `python3 -B -m unittest discover -s scripts -p test_maintenance.py -v`，离线验证看板、标签、分支规则和发布预检。测试结果显示在该步骤的日志中，失败会阻止合并。
+
 Windows 如果在含中文的路径报 `GradleWorkerMain` 找不到，改用纯英文路径的工作目录及 `GRADLE_USER_HOME` 生成标准报告。也可执行 `.\gradlew.bat :app:smokeJvm`，它通过 JUnitCore 自动发现编译后的顶层 `*Test` 类，保留断言和失败退出码，只输出控制台结果。网页检查仍需单独运行。
 
 ## 覆盖范围
@@ -70,7 +72,7 @@ Java 测试使用 JUnit 4.13.2 与 Robolectric 4.14.1。临时书库、合成内
 
 ## 触发、权限与用量
 
-- 自动运行只监听 `main` 推送和 PR 事件，避免功能分支同时触发两次。PR 合并后对主线结果再验证一次。仅根目录 Markdown、`docs/` 或反馈模板变化时不启动。若启用强制合并检查，须考虑路径过滤可能使纯文档 PR 的必需检查保持等待状态。
+- 所有 PR 都会运行 `verify`，包括纯文档 PR，保证主分支能够收到必需检查的结论。功能分支推送不会另跑一次。合并后仅对 `main` 的非纯文档变更再检查一次。根目录 Markdown、`docs/` 和反馈模板的单独更新不会触发主线构建。
 - 每次只有一个标准 `ubuntu-latest` 作业，常规上限 25 分钟，完整上限 40 分钟。同一 PR 或主线的新运行取消过时的自动任务。手动运行独立分组，避免自动推送中断压力测试。
 - 仓库权限仅 `contents: read`，检出后不保留凭据。不使用 `pull_request_target`，不注入 Secrets。所有 Action 来自 GitHub 官方并固定完整 SHA。升级时核对对应发布提交和 [Gradle Wrapper 校验值](https://gradle.org/release-checksums/)，用 `actionlint .github/workflows/ci.yml` 做本地检查。
 - 仅缓存 Wrapper 发行包、Gradle 模块和 Robolectric 运行库。缓存键跟随构建配置变化，只有成功的 `main` 推送保存缓存。PR 可读依赖缓存，不向其中放入私有配置或密钥。所有报告和 APK 保留 3 天。
