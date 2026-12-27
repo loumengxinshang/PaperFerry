@@ -18,7 +18,11 @@ try {
     $apk=Get-Item .\app\build\outputs\apk\release\app-release.apk
     & "$PSScriptRoot/verify_release.ps1" -Apk $apk.FullName -SkipSidecar
     New-Item -ItemType Directory -Path dist -Force | Out-Null
-    $dest=Join-Path (Resolve-Path dist) 'PaperFerry-v2.2.0.apk'
+    $version = & "$PSScriptRoot/release_version.ps1"
+    $dest=Join-Path (Resolve-Path dist) "PaperFerry-v$($version.Name).apk"
+    if ((Test-Path -LiteralPath $dest) -or (Test-Path -LiteralPath "$dest.sha256")) {
+        throw 'Release output already exists. Use a clean checkout to avoid replacing an archived build.'
+    }
     Copy-Item -LiteralPath $apk.FullName -Destination $dest
     $hash=(Get-FileHash -LiteralPath $dest -Algorithm SHA256).Hash.ToLowerInvariant()
     "$hash  $(Split-Path $dest -Leaf)" | Set-Content -Encoding ascii -LiteralPath "$dest.sha256"
