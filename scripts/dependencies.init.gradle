@@ -1,0 +1,45 @@
+// Opt-in, local only. Resolve the same Gradle graphs used by the app, tests and build tools.
+import groovy.json.JsonOutput
+
+gradle.projectsEvaluated {
+    def root = gradle.rootProject
+    def app = root.project(':app')
+    root.tasks.register('paperferryDependencies') {
+        doLast {
+            def manifests = [:]
+            def collectGraph = { config, file, scope ->
+                def graph = config.resolvedConfiguration
+                graph.rethrowFailure()
+                def resolved = manifests.computeIfAbsent(file) {
+                    [name: file, file: [source_location: file], resolved: [:]]
+                }.resolved
+                def direct = graph.firstLevelModuleDependencies*.module*.id as Set
+                def queue = new ArrayDeque(graph.firstLevelModuleDependencies)
+                def visited = [] as Set
+                def external = { dep -> dep.moduleGroup != app.group.toString() || dep.moduleName != app.name }
+                def purl = { dep -> "pkg:maven/${dep.moduleGroup}/${dep.moduleName}@${dep.moduleVersion}".toString() }
+                while (!queue.isEmpty()) {
+                    def dep = queue.remove()
+                    if (!visited.add(dep) || !external(dep)) continue
+                    def id = purl(dep)
+                    def item = resolved.computeIfAbsent(id) {
+                        [package_url: id, relationship: 'indirect', scope: scope, dependencies: []]
+                    }
+                    if (direct.contains(dep.module.id)) item.relationship = 'direct'
+                    if (scope == 'runtime') item.scope = scope
+                    item.dependencies = (item.dependencies + dep.children.findAll(external).collect(purl)).unique().sort()
+                    queue.addAll(dep.children)
+                }
+            }
+            collectGraph(root.buildscript.configurations.classpath, 'build.gradle', 'development')
+            collectGraph(app.configurations.releaseRuntimeClasspath, 'app/build.gradle', 'runtime')
+            ['debugUnitTestRuntimeClasspath', 'jacocoAgent', 'jacocoAnt'].each {
+                collectGraph(app.configurations.getByName(it), 'app/build.gradle', 'development')
+            }
+            def target = root.layout.buildDirectory.file('reports/gradle-manifests.json').get().asFile
+            target.parentFile.mkdirs()
+            target.setText(JsonOutput.prettyPrint(JsonOutput.toJson(manifests)), 'UTF-8')
+            manifests.each { name, m -> println "${name} — ${m.resolved.size()} resolved Maven components" }
+        }
+    }
+}

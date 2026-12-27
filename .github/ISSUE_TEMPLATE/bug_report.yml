@@ -7,7 +7,7 @@ body:
     attributes:
       value: |
         遇到连接问题，可先看[连接排查](https://github.com/loumengxinshang/PaperFerry/blob/main/docs/%E4%BD%BF%E7%94%A8%E6%8C%87%E5%8D%97.md#%E8%BF%9E%E6%8E%A5%E6%8E%92%E6%9F%A5)。
-        这里的内容公开可见。请用示例书名，勿上传原书、完整日志或备份。截图请遮住个人信息、网络名称、地址和路径。安全问题请参照[安全说明](https://github.com/loumengxinshang/PaperFerry/blob/main/SECURITY.md)。
+        这里公开可见。请先删除 Token、密码、设备标识、IP、热点名、路径和真实书名，截图请遮住通知。勿附原书、备份、完整日志或诊断 ZIP。漏洞请按[安全说明](https://github.com/loumengxinshang/PaperFerry/blob/main/SECURITY.md)私下报告。
   - type: input
     id: version
     attributes:
@@ -33,6 +33,20 @@ body:
         - 其他
     validations:
       required: true
+  - type: input
+    id: device
+    attributes:
+      label: 设备及系统版本
+      description: 只写机型、Android 版本和涉及的 Switch 2 系统版本。不确定可写未知。
+    validations:
+      required: true
+  - type: input
+    id: problem
+    attributes:
+      label: 问题简述
+      description: 请用一句话说明哪项操作出了问题。
+    validations:
+      required: true
   - type: textarea
     id: steps
     attributes:
@@ -46,7 +60,7 @@ body:
   - type: textarea
     id: result
     attributes:
-      label: 实际发生了什么？预期是什么？
+      label: 实际发生了什么？
       description: 如果有报错，可填写脱敏后的提示原文。连接问题请补充手机「服务」页显示的连接阶段。
     validations:
       required: true
@@ -56,3 +70,20 @@ body:
       label: 其他线索（可选）
       description: 可填写系统版本、文件格式、阅读模式或是否锁屏。小说问题可注明单栏或双栏、翻页方式及是否跨章。请勿填写设备标识和网络地址。
       placeholder: "例如 EPUB，双栏，覆盖翻页，从下一章翻回上一章"
+  - type: textarea
+    id: expected
+    attributes:
+      label: 预期结果
+      description: 正常情况下应该看到什么？
+    validations:
+      required: true
+  - type: textarea
+    id: log
+    attributes:
+      label: 报错或日志摘录（可选）
+      description: 仅粘贴少量已脱敏的报错行，涉及安全漏洞请勿公开。
+  - type: textarea
+    id: attachment
+    attributes:
+      label: 截图或附件（可选）
+      description: 可拖入已打码的截图、示意图或自制样例。请确认缩略图和文件名也已脱敏。

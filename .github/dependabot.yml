@@ -1,0 +1,31 @@
+version: 2
+updates:
+  - package-ecosystem: gradle
+    directory: "/"
+    schedule:
+      interval: weekly
+      day: monday
+      time: "09:00"
+      timezone: Asia/Shanghai
+    open-pull-requests-limit: 2
+    # Keep tooling upgrades separate from test libraries. Majors are individual PRs.
+    groups:
+      jvm-tests:
+        patterns: ["junit:junit", "org.robolectric:*", "org.jacoco:*"]
+        update-types: [minor, patch]
+      android-build:
+        patterns: ["com.android.tools.build:gradle", "gradle-wrapper"]
+        update-types: [minor, patch]
+
+  - package-ecosystem: github-actions
+    directory: "/"
+    schedule:
+      interval: weekly
+      day: monday
+      time: "09:30"
+      timezone: Asia/Shanghai
+    open-pull-requests-limit: 1
+    groups:
+      actions-maintenance:
+        patterns: ["actions/*"]
+        update-types: [minor, patch]

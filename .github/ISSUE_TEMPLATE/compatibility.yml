@@ -1,0 +1,73 @@
+name: 兼容性问题
+description: 报告特定机型、系统、文档提供器、文件格式或手柄的问题。
+title: "[兼容] "
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        这里公开可见。请先删除 Token、密码、设备标识、IP、热点名、路径和真实书名，截图请遮住通知。勿附原书、备份、完整日志或诊断 ZIP。漏洞请按[安全说明](https://github.com/loumengxinshang/PaperFerry/blob/main/SECURITY.md)私下报告。
+  - type: input
+    id: version
+    attributes:
+      label: 纸渡版本
+      description: 可从手机设置查看。升级后出现的问题请写明新旧版本。
+    validations:
+      required: true
+  - type: input
+    id: device
+    attributes:
+      label: 设备及系统版本
+      description: 只写机型、Android 版本和涉及的 Switch 2 系统版本。不确定可写未知。
+    validations:
+      required: true
+  - type: textarea
+    id: environment
+    attributes:
+      label: 受影响的组合
+      description: 例如 Android 文件选择器与 SD 卡、特定 EPUB 排版、手柄型号、系统登录窗口。
+    validations:
+      required: true
+  - type: textarea
+    id: baseline
+    attributes:
+      label: 已知正常的组合（可选）
+      description: 上一个能工作的版本、其他设备或自制样例的对比结果。
+  - type: textarea
+    id: problem
+    attributes:
+      label: 问题描述
+      description: 报告特定机型、系统、文档提供器、文件格式或手柄的问题。
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: 复现步骤
+      description: 写明入口、操作顺序和出现问题的位置。
+    validations:
+      required: true
+  - type: textarea
+    id: actual
+    attributes:
+      label: 实际表现
+      description: 请描述观察到的现象。
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: 预期表现
+      description: 说明怎样才算解决。
+    validations:
+      required: true
+  - type: textarea
+    id: log
+    attributes:
+      label: 报错或日志摘录（可选）
+      description: 仅粘贴少量已脱敏的报错行，涉及安全漏洞请勿公开。
+  - type: textarea
+    id: attachment
+    attributes:
+      label: 截图或附件（可选）
+      description: 可拖入已打码的截图、示意图或自制样例。请确认缩略图和文件名也已脱敏。

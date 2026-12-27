@@ -8,6 +8,8 @@
 
 ## 通用构建
 
+提交代码前按[自动化测试与 CI](CI.md)运行标准测试、网页回归和覆盖率检查。下方的 `smokeJvm` 也会发现新增的 `*Test` 类，适合 Windows 中文路径下的本地验证，仅输出控制台结果。
+
 在项目根目录的 Windows PowerShell 中运行
 
 ```powershell
@@ -19,12 +21,15 @@
 
 ## 维护者复核
 
+调试开发用 `:app:assembleDebug`，仅在隔离的开发环境中运行。公开 CI 使用不可调试的 `:app:assembleRelease`，输出未签名 APK。正式版仅由维护者在干净副本中使用原身份签名。若缺少原密钥、可用的本地配置或匹配的证书指纹，立即停止正式打包，不能生成新密钥替代。构建脚本不会覆盖 `dist` 中的同名发行件。
+
 原版本签名身份在仓库外。维护者设置 ANDROID_USER_HOME 指向已保管该身份的目录，使用原环境的 GRADLE_USER_HOME 和 SDK。以下示例中的两个变量分别代表已安装的 Gradle 8.9 启动文件和备齐测试依赖的用户目录。
 
 ```powershell
 .\scripts\build.ps1 -Check -Offline -VerifyUpgrade -GradlePath $gradle -TestHome $tools
 .\scripts\verify_release.ps1
-Get-FileHash -Algorithm SHA256 .\dist\PaperFerry-v2.2.0.apk
+$version = (& .\scripts\release_version.ps1).Name
+Get-FileHash -Algorithm SHA256 ".\dist\PaperFerry-v$version.apk"
 ```
 
 只有显式指定维护者选项才在脚本中选择历史本地调试签名身份。Release 保持不可调试。脚本检查包名、版本、权限、证书、签名方案和对齐，并输出 SHA-256。没有原签名身份请用通用构建。签名验证不包括连接设备或覆盖安装。
@@ -52,6 +57,6 @@ Get-Content -LiteralPath .\SHA256SUMS.txt
 .\scripts\prepare_release.ps1
 ```
 
-脚本读取 `app/build.gradle` 的版本名，调用已有签名和权限检查，验证 APK 的本地校验文件，再把已签名 APK 和 `SHA256SUMS.txt` 放入 `dist/github-v版本号/`。目录已存在时会停止。脚本只在本地准备文件，不创建标签或上传。
+脚本读取 `app/build.gradle` 的版本名和版本码，调用已有签名和权限检查，验证 APK 的本地校验文件，再把已签名 APK 和 `SHA256SUMS.txt` 放入 `dist/github-v版本号/`。目录已存在时会停止。预发布使用 `-Tag vX.Y.Z-rc.N`，文件名、目录和校验清单共用该标签。脚本只在本地准备文件，不创建标签或上传。详见[草稿与发布步骤](MAINTENANCE.md#准备发布)。
 
 从 2.0.4 起，每个正式版本使用独立的 `v主版本.次版本.修订号` 标签。手动附件只选该目录中的两份文件。源码使用 GitHub 按标签生成的 ZIP 或 tar.gz，复核版本时以标签指向的提交为准。1.5.2 及更早的发布保留原来的附件和校验文件。

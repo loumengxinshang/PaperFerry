@@ -1,10 +1,12 @@
 [CmdletBinding()]
 param(
-    [string]$Apk='dist/PaperFerry-v2.2.0.apk',
+    [string]$Apk,
     [string]$BuildTools,
     [switch]$SkipSidecar
 )
 $ErrorActionPreference='Stop'
+$version = & "$PSScriptRoot/release_version.ps1"
+if (!$Apk) { $Apk = "dist/PaperFerry-v$($version.Name).apk" }
 if (!$BuildTools) {
     $sdk = if ($env:ANDROID_HOME) { $env:ANDROID_HOME } else { $env:ANDROID_SDK_ROOT }
     if (!$sdk) { throw 'Pass -BuildTools or set ANDROID_HOME.' }
@@ -24,7 +26,7 @@ $manifest=& $aapt dump badging $leaf
 if ($LASTEXITCODE) { throw 'aapt failed.' }
 if ($manifest -match 'application-debuggable') { throw 'Public package is debuggable.' }
 foreach ($required in @(
-    "package: name='lab.ns2.browser' versionCode='52' versionName='2.2.0'",
+    "package: name='lab.ns2.browser' versionCode='$($version.Code)' versionName='$($version.Name)'",
     "sdkVersion:'26'",
     "targetSdkVersion:'35'",
     "application-label:'PaperFerry'",
@@ -42,7 +44,7 @@ $actual=@($declared | ForEach-Object {
 $wanted=@('INTERNET','ACCESS_NETWORK_STATE','WAKE_LOCK','FOREGROUND_SERVICE',
     'FOREGROUND_SERVICE_SPECIAL_USE','POST_NOTIFICATIONS') | ForEach-Object { "android.permission.$_" }
 if ($actual.Count -ne $wanted.Count -or (Compare-Object -ReferenceObject $wanted -DifferenceObject $actual -CaseSensitive)) {
-    throw 'APK permissions do not match the reviewed 2.2.0 manifest.'
+    throw 'APK permissions do not match the reviewed manifest.'
 }
 Write-Output "PASS APK permissions $($actual -join ', ')"
 $cert=& $signer verify --verbose --print-certs $leaf

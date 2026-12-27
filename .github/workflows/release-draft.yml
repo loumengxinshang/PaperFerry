@@ -1,0 +1,80 @@
+name: Prepare release draft
+
+on:
+  push:
+    tags: ['v*']
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 已推送的附注标签（vX.Y.Z 或 vX.Y.Z-rc.N）
+        type: string
+        required: true
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-draft-${{ inputs.tag || github.ref_name }}
+  cancel-in-progress: false
+
+jobs:
+  prepare:
+    if: >-
+      github.repository == 'loumengxinshang/PaperFerry' &&
+      (github.event_name == 'push' || github.ref == 'refs/heads/main')
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    permissions:
+      contents: read
+      actions: read
+    outputs:
+      tag: ${{ steps.check.outputs.tag }}
+      oid: ${{ steps.check.outputs.oid }}
+      preview: ${{ steps.check.outputs.preview }}
+      notes: ${{ steps.check.outputs.notes }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: main
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Test release and repository safeguards offline
+        run: python3 -B -m unittest discover -s scripts -p test_maintenance.py
+      - name: Check tag, changelog and existing CI artifact
+        id: check
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ inputs.tag || github.ref_name }}
+        run: python3 scripts/release_draft.py --from-ci -- "$TAG"
+
+  draft:
+    needs: prepare
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    steps:
+      # Do not check out or run repository code in this write-enabled job.
+      - name: Create a new draft without replacing tags, assets or releases
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TAG: ${{ needs.prepare.outputs.tag }}
+          OID: ${{ needs.prepare.outputs.oid }}
+          PREVIEW: ${{ needs.prepare.outputs.preview }}
+          NOTES: ${{ needs.prepare.outputs.notes }}
+        run: |
+          set -euo pipefail
+          [[ "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-rc\.[1-9][0-9]*)?$ ]]
+          [[ -n "$OID" && -n "$NOTES" ]]
+          remote=$(gh api "repos/$GH_REPO/git/ref/tags/$TAG" --jq '.object.sha')
+          [[ "$remote" == "$OID" ]] || { echo "::error::Tag changed"; exit 1; }
+          tags=$(gh api --paginate "repos/$GH_REPO/releases?per_page=100" --jq '.[].tag_name')
+          if grep -Fxq "$TAG" <<< "$tags"; then
+            echo "::error::Release or draft already exists for $TAG"
+            exit 1
+          fi
+          printf '%s' "$NOTES" | base64 --decode > "$RUNNER_TEMP/notes.md"
+          gh release create "$TAG" --repo "$GH_REPO" --verify-tag --draft --prerelease="$PREVIEW" \
+            --title "PaperFerry $TAG" --notes-file "$RUNNER_TEMP/notes.md"

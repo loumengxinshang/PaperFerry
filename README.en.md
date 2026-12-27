@@ -4,6 +4,10 @@
 
 # PaperFerry · 纸渡
 
+[![Latest stable release](https://img.shields.io/github/release/loumengxinshang/PaperFerry)](https://github.com/loumengxinshang/PaperFerry/releases/latest)
+[![PaperFerry CI](https://github.com/loumengxinshang/PaperFerry/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/loumengxinshang/PaperFerry/actions/workflows/ci.yml)
+[![All release asset downloads](https://img.shields.io/github/downloads/loumengxinshang/PaperFerry/total)](https://github.com/loumengxinshang/PaperFerry/releases)
+
 **Keep your books on your phone. Pick up where you left off on Switch 2.**
 
 [**Download v2.2.0 for Android**](https://github.com/loumengxinshang/PaperFerry/releases/download/v2.2.0/PaperFerry-v2.2.0.apk) · [User guide in Chinese](docs/使用指南.md) · [Changelog](CHANGELOG.md) · [中文](README.md)
@@ -73,5 +77,20 @@ Before upgrading, export progress, bookmarks and settings under 设置 → 数�
 [Downloads and checksums](https://github.com/loumengxinshang/PaperFerry/releases/latest) · [Report a problem](https://github.com/loumengxinshang/PaperFerry/issues/new?template=bug_report.yml) · [Request a feature](https://github.com/loumengxinshang/PaperFerry/issues/new?template=feature_request.yml)
 
 [Build instructions](docs/BUILD.md) · [Security and privacy](SECURITY.md) · [Third-party notices](THIRD_PARTY_NOTICES.md)
+
+[All feedback forms](https://github.com/loumengxinshang/PaperFerry/issues/new/choose) · [Contributing](CONTRIBUTING.md) · [Maintenance guide](docs/MAINTENANCE.md)
+
+The download badge counts all release assets, including checksums and archives. Use the APK from the [latest stable release](https://github.com/loumengxinshang/PaperFerry/releases/latest).
+
+## Development and tests
+
+Use JDK 21, Android SDK 35 with Build Tools 34.0.0 and Node.js 22. From the project root, run the following commands. On Windows, replace `./gradlew` with `.\gradlew.bat`.
+
+```sh
+./gradlew --continue :app:assembleRelease :app:lintRelease :app:testDebugUnitTest
+node scripts/check_web.cjs
+```
+
+Open [Actions](https://github.com/loumengxinshang/PaperFerry/actions/workflows/ci.yml) for reports and the unsigned APK. Select `full_tests` on a manual run for additional stress testing. See the [CI guide in Chinese](docs/CI.md).
 
 PaperFerry is independent of Nintendo. The source is publicly available for inspection and download. No open-source license has been selected.
