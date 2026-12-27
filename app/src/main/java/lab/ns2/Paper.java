@@ -204,7 +204,8 @@ final class Paper extends View {
         if(afterDraw!=null){
             Runnable callback=afterDraw;afterDraw=null;
             if(now.ribbon!=null)updateStripPoint(now);
-            r.painted=Records.obj("vol",now.plan.optString("vol"),"page",now.plan.optInt("page"),
+            // Time belongs to the painted book, even while a different volume is loading.
+            r.painted=Records.obj("book",now.plan.optString("book"),"vol",now.plan.optString("vol"),"page",now.plan.optInt("page"),
                     "image",now.plan.optString("image"),"y",now.plan.optDouble("y",0));
             callback.run();detail.schedule();
             post(r::drain);
