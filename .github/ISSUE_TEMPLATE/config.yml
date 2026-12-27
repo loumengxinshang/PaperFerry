@@ -1,5 +1,8 @@
 blank_issues_enabled: false
 contact_links:
+  - name: 安全问题与隐私泄露
+    url: https://github.com/loumengxinshang/PaperFerry/blob/main/SECURITY.md
+    about: 请先阅读私密报告方式，勿在公开 Issue 中提交漏洞细节或敏感数据。
   - name: 连接与使用指南
     url: https://github.com/loumengxinshang/PaperFerry/blob/main/docs/%E4%BD%BF%E7%94%A8%E6%8C%87%E5%8D%97.md
     about: 查找热点网关、代理端口、登录窗口、续读和备份说明。

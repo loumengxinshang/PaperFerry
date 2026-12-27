@@ -1,0 +1,73 @@
+name: 性能问题
+description: 报告翻页慢、上下连读卡顿、发热、内存或耗电异常。
+title: "[性能] "
+labels: ["performance"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        这里公开可见。请先删除 Token、密码、设备标识、IP、热点名、路径和真实书名，截图请遮住通知。勿附原书、备份、完整日志或诊断 ZIP。漏洞请按[安全说明](https://github.com/loumengxinshang/PaperFerry/blob/main/SECURITY.md)私下报告。
+  - type: input
+    id: version
+    attributes:
+      label: 纸渡版本
+      description: 可从手机设置查看。升级后出现的问题请写明新旧版本。
+    validations:
+      required: true
+  - type: input
+    id: device
+    attributes:
+      label: 设备及系统版本
+      description: 只写机型、Android 版本和涉及的 Switch 2 系统版本。不确定可写未知。
+    validations:
+      required: true
+  - type: textarea
+    id: scene
+    attributes:
+      label: 阅读场景与负载
+      description: 漫画或小说、文件格式和大致大小、画质、阅读方向、预读设置，是否锁屏供书。
+    validations:
+      required: true
+  - type: textarea
+    id: measure
+    attributes:
+      label: 出现频率与对照（可选）
+      description: 例如读到第几分钟、持续多久，同一自制样书在手机和 NS2 上的差异。请把目测与测量分开。
+  - type: textarea
+    id: problem
+    attributes:
+      label: 问题描述
+      description: 报告翻页慢、上下连读卡顿、发热、内存或耗电异常。
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: 复现步骤
+      description: 写明入口、操作顺序和出现问题的位置。
+    validations:
+      required: true
+  - type: textarea
+    id: actual
+    attributes:
+      label: 实际表现
+      description: 请描述观察到的现象。
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: 预期表现
+      description: 说明怎样才算解决。
+    validations:
+      required: true
+  - type: textarea
+    id: log
+    attributes:
+      label: 报错或日志摘录（可选）
+      description: 仅粘贴少量已脱敏的报错行，涉及安全漏洞请勿公开。
+  - type: textarea
+    id: attachment
+    attributes:
+      label: 截图或附件（可选）
+      description: 可拖入已打码的截图、示意图或自制样例。请确认缩略图和文件名也已脱敏。
