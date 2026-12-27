@@ -102,6 +102,7 @@ kbd{display:inline-flex;justify-content:center;align-items:center;border:1px sol
 .sheet,.strip{transform-origin:0 0;line-height:0;font-size:0}
 .pane{position:absolute;overflow:hidden;top:0}
 .pane img,.strip img{position:absolute;max-width:none;max-height:none}
+.stripBlank{position:absolute;pointer-events:none;background:var(--bandTint,#101112)}
 #folio{position:absolute;bottom:calc(var(--unit) * 2);right:calc(var(--rw) * 1.35);background:#1015159e;border-radius:calc(var(--unit) * .85);padding:calc(var(--unit) * .35) calc(var(--rw) * .65);font:500 calc(var(--unit) * 2.48)/1.5 system-ui,sans-serif;color:#fff;opacity:.78;transition:opacity .25s}
 #flight{pointer-events:none;z-index:4;background:#000;transition:background .32s}
 #flight .cover{position:absolute;border-radius:1vh;transition:left .34s ease,top .34s ease,width .34s ease,height .34s ease}
@@ -156,7 +157,7 @@ body.hidePointer #paper,body.hidePointer #paper *{cursor:none}
 #fine img{position:absolute;max-width:none;max-height:none;pointer-events:none}
 #map,#lens{position:absolute;pointer-events:none}
 #map{bottom:calc(var(--unit) * 3);left:calc(var(--unit) * 3);background:#12211fab;border:1px solid #f3fffe9e;border-radius:3px;box-shadow:0 2px 12px #0005;opacity:1;transition:opacity .18s ease-out}
-#map i{position:absolute;display:block;outline:2px solid #85f7db;background:#82f4d936;border-radius:1px}
+#map i{position:absolute;top:0;left:0;display:block;outline:2px solid #85f7db;background:#82f4d936;border-radius:1px}
 #lens{inset:0;background:var(--paper)}
 #readerSpace.tall .popup{width:92%;max-height:90%}
 #readerSpace.tall #panel.drawer{width:88%;padding:4%}
@@ -252,7 +253,6 @@ body.hidePointer #paper,body.hidePointer #paper *{cursor:none}
 #readerSpace.tall .readerTools .toolFoot{flex-wrap:wrap;gap:.4em}
 #readerSpace.tall .toolFoot small{font-size:.88em}
 
-#readerSpace .screenOffer{pointer-events:auto;position:absolute;z-index:5;top:4%;right:4%;background:#18282cee;border:1px solid #78d8c0;color:#c8fff1;font-size:max(13px,calc(var(--unit) * 2.55));padding:.6em 1em}
 #readerSpace #panel.preferences .option{padding:.68em .9em;margin-bottom:.24em;border-radius:.52em}
 #readerSpace #panel.preferences .option .optValue{font-size:.93em;flex-shrink:0}
 #readerSpace #panel.preferences .option .optName{min-width:0}
@@ -308,7 +308,6 @@ body.hidePointer #paper,body.hidePointer #paper *{cursor:none}
 #readerSpace #panel.viewSheet .viewButtons button{flex:0 1 auto;min-width:5em}
 .viewButtons strong{margin-right:auto}
 .paperChip{display:inline-block;background:var(--paper);border-radius:50%;width:1.18em;height:1.18em;vertical-align:-.2em;border:1px solid #929797;margin-right:.36em}
-#readerSpace .touchSummary{position:absolute;pointer-events:none;z-index:10;left:2%;top:2%;border-radius:.6em;padding:.6em .85em;white-space:pre-line;line-height:1.45;font-size:max(11px,calc(var(--unit)*2.1));color:#fff;background:#0b161edb;font-variant-numeric:tabular-nums}
 #readerSpace .compactTools .operations{flex-wrap:wrap;gap:.45em}
 #readerSpace #panel.compactTools .operations>button{flex:1 0 20%;font-size:12px;padding:.2em}
 #readerSpace #panel.compactTools .zoomGroup{flex:1 0 43%;justify-content:space-around}
@@ -342,3 +341,34 @@ body.hidePointer #paper,body.hidePointer #paper *{cursor:none}
 #panel.preferences .cacheView .optValue{margin-left:.4em}
 #panel.preferences .cacheView .cacheInfo{font-size:.78em}
 #panel.preferences .cacheView .bufferLevel{margin-bottom:.28em}
+
+/* Child of the current rotated surface, never a pagination or input target. */
+#pfResumeTap{position:absolute;bottom:12%;left:50%;transform:translateX(-50%);z-index:1099;
+    padding:.58em 1.15em;border-radius:2em;background:rgba(17,38,38,.92);color:#f6fffc;
+    font:500 clamp(16px,2.55vmin,30px)/1.4 system-ui,sans-serif;letter-spacing:.04em;
+    pointer-events:none;white-space:nowrap;user-select:none;box-shadow:0 2px 12px #0003}
+#pfWindow{position:absolute;z-index:1100;box-sizing:border-box;left:0;top:0;display:flex;align-items:center;
+    font:500 clamp(15px,2.35vmin,27px)/1.4 system-ui,sans-serif;font-variant-numeric:tabular-nums;
+    gap:.55em;padding:.44em .88em;border-radius:2em;background:rgba(27,43,43,.91);color:#f6fffb;
+    box-shadow:0 2px 10px #0002;white-space:nowrap;pointer-events:none;user-select:none}
+#pfWindow[hidden]{display:none}
+#pfWindow:before{content:'';width:.78em;height:.78em;border:.09em solid currentColor;border-radius:50%;
+    background:linear-gradient(currentColor,currentColor) 50% 26%/.08em .3em no-repeat,
+        linear-gradient(currentColor,currentColor) 71% 54%/.24em .08em no-repeat}
+#pfWindow.ending{background:rgba(67,50,25,.92);color:#ffe4ac}
+
+#pfWindow.urgent{background:rgba(123,47,26,.96);color:#fff4dc}
+
+.cacheCards{display:flex;gap:.7em;margin:.35em 0 .55em;font-size:.86em}
+.cacheCard{flex:1;min-width:0;border:1px solid var(--line);border-radius:.72em;padding:.54em .9em;
+    font-variant-numeric:tabular-nums;line-height:1.55}
+.cacheCard b{display:block;margin-bottom:.12em}
+.cacheCard.clean b{color:var(--mint)}
+.cacheCard.unknown b{color:#bc8531}
+.cacheCard.left b{color:#cd594d}
+.cacheSmall{color:var(--secondary);font-size:.91em}
+#panel.preferences.compact .cacheCards{flex-direction:column}
+#pfWindow.saveWarning{width:max-content;white-space:normal;text-align:center;border-radius:1em;font-weight:500;overflow-wrap:anywhere}
+#pfWindow:before{flex:none}
+#pn #pfWindow{pointer-events:none;user-select:none}
+#keys .bookNavHint{font-size:2.2vh;color:var(--secondary);margin-right:auto;white-space:nowrap}

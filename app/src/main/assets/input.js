@@ -136,7 +136,7 @@ function attach(l,opts){
         if(control.edge(src,down,t,e.repeat)&&down)e.preventDefault();
     }
     var signature='';
-    function poll(){
+    function poll(fallback){
         if(!active||dead)return;
         var g=null,pads=[],t=l.now(),i;
         try{if(navigator.getGamepads)pads=navigator.getGamepads()||[];}catch(ignore){}
@@ -166,6 +166,7 @@ function attach(l,opts){
             var s=JSON.stringify(values);
             if(s!==prior){prior=s;opts.snapshot(values);}
         }
+        if(opts.sampled&&!blocked)opts.sampled(t,l.now()-t,!!fallback);
         if(blocked){
             var moving=opts.axesOnly&&g&&Array.prototype.some.call(g.axes,function(a,i){return i<4&&Math.abs(a)>.24;});
             if(!moving&&!Object.keys(v).length)blocked=false;
@@ -178,6 +179,8 @@ function attach(l,opts){
         old=v;
         if(opts.neutral)opts.neutral(!Object.keys(v).length&&!Object.keys(keys).length,t);
         control.tick(t);
+        // Held scrolling keys must see this poll's release before moving.
+        if(opts.afterPoll&&!blocked)opts.afterPoll(t);
     }
     function focus(on,why){
         active=on&&!doc.hidden;blocked=true;keys={};old={};control.reset();
@@ -193,14 +196,20 @@ function attach(l,opts){
     poll();
     // Keep legacy experiments and idle navigation at their original cadence.
     // Active reader axes are sampled once per frame, including the neutral edge.
-    var movingFrame=false;
+    var movingFrame=false,queuedAt=0,guarded=false;
     function sample(){
         movingFrame=false;poll();
         if(!dead&&active&&opts.tracking&&opts.tracking()){
-            movingFrame=true;l.frame(sample);
+            movingFrame=true;guarded=opts.guard&&opts.guard();queuedAt=l.now();l.frame(sample);
         }
     }
-    var timer=setInterval(function(){if(!movingFrame)sample();},opts.tracking?16:40);
+    // Only one outstanding frame. A delayed frame never carries cached axes
+    // or a delta. Keep polling fresh state on the existing timer until it
+    // returns. Once it does, the next delta starts at the last actual poll.
+    var timer=setInterval(function(){
+        if(!movingFrame)sample();
+        else if(active&&!dead&&guarded&&l.now()-queuedAt>=25)poll(true);
+    },opts.tracking?16:40);
     l.listen(window,'pagehide',function(){dead=true;clearInterval(timer);control.reset();});
     l.req('/api/reader',null,function(r){
         if(dead)return;

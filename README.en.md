@@ -6,9 +6,11 @@
 
 **Keep your books on your phone. Pick up where you left off on Switch 2.**
 
-[**Download v2.1.0 for Android**](https://github.com/loumengxinshang/PaperFerry/releases/download/v2.1.0/PaperFerry-v2.1.0.apk) · [User guide in Chinese](docs/使用指南.md) · [Changelog](CHANGELOG.md) · [中文](README.md)
+[**Download v2.2.0 for Android**](https://github.com/loumengxinshang/PaperFerry/releases/download/v2.2.0/PaperFerry-v2.2.0.apk) · [User guide in Chinese](docs/使用指南.md) · [Changelog](CHANGELOG.md) · [中文](README.md)
 
 </div>
+
+**New in 2.2.0**　Smoother vertical scrolling for comics and PDFs. On the shelf, press R to open the selected book and L to return to the categories. If fullscreen does not resume on reconnect, tap the screen to retry. [Release notes](CHANGELOG.md)
 
 Read your own **comics and novels** on Android, then pick up on a Nintendo Switch 2 over your phone’s hotspot. Only the phone needs the app. Everyday reading requires no console modifications, PC or internet connection. The interface is primarily in Chinese.
 

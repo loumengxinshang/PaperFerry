@@ -7,7 +7,7 @@ var S=window.Shelf={sid:sid,run:run,books:[],volumes:{},view:{},prefs:{},id:'',s
     panel:'',list:[],focus:0,busy:false,reading:false,working:false,forceView:false,keys:null,
     epoch:0,rebinding:false};
 function $(id){return document.getElementById(id);}
-function now(){return new Date().getTime();}
+function now(){return Date.now();}
 function clamp(value,a,b){return Math.max(a,Math.min(b,value));}
 function extend(dst,src){for(var k in src)if(Object.prototype.hasOwnProperty.call(src,k))dst[k]=src[k];return dst;}
 function el(name,parent,cls,text){
@@ -35,6 +35,7 @@ function measure(p){
     return {w:a?h:w,h:a?w:h,width:w,height:h,angle:a,x:x+(vv?vv.offsetLeft||0:0),y:y+(vv?vv.offsetTop||0:0)};
 }
 function arrange(p){
+    if(S.placeNotice)S.placeNotice();
     var area=S.area=measure(p),space=$('readerSpace'),a=area.angle;
     S.w=area.w;S.h=area.h;
     space.style.width=S.w+'px';space.style.height=S.h+'px';
@@ -84,6 +85,9 @@ function req(path,data,cb,limit){
 }
 // Fire and forget. No history, resend timers or offline queue on the console.
 var reporting=0,action=0;
+if(window.performance&&performance.addEventListener&&performance.clearResourceTimings){
+    performance.addEventListener('resourcetimingbufferfull',function(){performance.clearResourceTimings();});
+}
 S.actionStart=function(source){
     if(!S.logging)return;
     action++;S.report('input',{source:source},true);
@@ -108,7 +112,9 @@ listen(window,'unhandledrejection',function(){S.report('promiseError');});
 function call(op,data,ok,fail,limit){
     var epoch=S.epoch;
     var msg=extend({id:S.id,op:op},data||{}),trace=msg.trace?'&op='+msg.trace:'';
+    var complete=S.shareViewport&&(op==='poll'||op==='display'||op==='viewport')&&S.shareViewport(op,msg);
     return req('/api/shelf?do='+op+trace,msg,function(r){
+        if(complete)complete(r.status===200);
         if(!S.alive||epoch!==S.epoch)return;
         var value;try{value=JSON.parse(r.value);}catch(ignore){}
         if(r.status===200&&value){if(ok)ok(value);}
@@ -209,16 +215,156 @@ function modalAction(action){
     }
     return true;
 }
-var openedAt=now(),warned=false;
-function clock(){
-    var d=new Date();
-    var lead=S.prefs.windowNotice||0,remaining=1200000-(now()-openedAt);
-    if(lead&&!warned&&remaining>0&&remaining<=lead*60000&&S.alive&&S.online&&!document.hidden&&
-        !S.modal&&!S.panel&&!S.busy&&!S.rebinding&&$('toast').hidden){
-        warned=true;
-        toast('预计窗口还剩约 '+Math.ceil(remaining/60000)+' 分钟 · 请确认进度已保存',6000);
+// The browser owns the timeout. Keep one estimate per document across books
+// and reconnects, even while reminders are disabled.
+// A receipt describes only a position confirmed by the phone. Neither a
+// rendered frame, nor an anchor/viewport response advances this record.
+function Receipt(vol,known){
+    this.vol=vol;this.point=null;this.rev=-1;this.serial=0;
+    this.pending=false;this.failed=false;
+    if(known&&known.rev)this.accept({saved:true,position:known,rev:known.rev},false);
+}
+Receipt.prototype.start=function(){
+    this.pending=true;this.at=now();return ++this.serial;
+};
+Receipt.prototype.accept=function(out,more){
+    var p=out&&out.position;
+    if(!out||!out.saved||!p||p.vol!==this.vol||!(p.page>0)||!(out.rev>=this.rev)||p.rev!==out.rev)return false;
+    this.rev=out.rev;this.point=p;
+    if(!more)this.failed=this.pending=false;
+    return true;
+};
+Receipt.prototype.end=function(serial,r,more){
+    if(!serial||serial!==this.serial)return;
+    if(r&&r.conflict){this.failed=this.pending=false;return;}
+    if(!this.accept(r,more)){this.failed=true;this.pending=false;}else if(more)this.at=now();
+};
+Receipt.prototype.text=function(novel,offline,unsent){
+    if(!this.failed&&!(offline&&unsent)&&!(this.pending&&(offline||now()-this.at>4000)))return '';
+    var p=this.point,where='';
+    if(p&&(!novel||typeof p.offset==='number')){
+        where=novel?'第 '+p.page+' 章 · 全书 '+p.percent+'%':'第 '+p.page+' 页';
     }
-    $('clock').textContent=('0'+d.getHours()).slice(-2)+':'+('0'+d.getMinutes()).slice(-2);
+    return (where?'手机已保存至'+where:'阅读进度尚未确认')+(offline?'，等待重连':'，正在重试');
+};
+S.newReceipt=function(vol){
+    var item=S.volumes[vol],pos=item&&item.vol.pos;
+    return new Receipt(vol,pos&&(!pos.stamp||pos.stamp===item.vol.stamp)?pos:null);
+};
+function pendingText(){
+    var r=S.reader,p=r&&r.current,ack=S.novel?S.novelReceipt:S.reading&&p&&!r.conflict&&r.receipt;
+    var offline=!S.online||S.rebinding;
+    if(!S.novel&&S.reading&&p&&!r.conflict&&offline&&r.unsent&&(!ack||ack.vol!==p.vol))ack=S.newReceipt(p.vol);
+    if(!ack||!S.novel&&ack.vol!==p.vol)return '';
+    return ack.text(S.novel,offline,!S.novel&&r.unsent);
+}
+// Place in the host's reading coordinates. Rotation never changes the
+// reading area or its pagination. Rectangles exclude all live controls.
+function noticeSpot(w,h,bw,bh,blocks,center){
+    var gap=Math.max(4,Math.round(Math.min(w,h)*.012)),mid=(w-bw)/2;
+    function free(x,y){
+        if(x<0||x+bw>w||y<0||y+bh>h)return false;
+        for(var i=0;i<blocks.length;i++){
+            var b=blocks[i];
+            if(x<b.right+gap&&x+bw>b.left-gap&&y<b.bottom+gap&&y+bh>b.top-gap)return false;
+        }
+        return true;
+    }
+    var xs=center?[mid,w-bw-gap,gap]:[w-bw-gap,mid,gap],ys=[gap];
+    blocks.forEach(function(b){if(b.bottom>0&&b.bottom<h)ys.push(Math.ceil(b.bottom)+gap);});
+    ys.sort(function(a,b){return a-b;});ys.push(h-bh-gap);
+    for(var y=0;y<ys.length;y++)for(var x=0;x<xs.length;x++){
+        if(free(xs[x],ys[y]))return {x:xs[x],y:ys[y]};
+    }
+    return null;
+}
+function localBox(rect,host,rot){
+    var l=rect.left-host.left,t=rect.top-host.top,r=rect.right-host.left,b=rect.bottom-host.top;
+    if(rot===1)return {left:t,right:b,top:host.width-r,bottom:host.width-l};
+    if(rot===2)return {left:host.height-b,right:host.height-t,top:l,bottom:r};
+    return {left:l,right:r,top:t,bottom:b};
+}
+function placeNotice(){
+    if(!notice||notice.hidden)return;
+    var home=!S.novel&&!S.reading&&!S.panel;
+    var host=(S.novel?$('pn'):S.reading||S.panel?$('readerSpace'):null)||body;
+    if(notice.parentNode!==host)host.appendChild(notice);
+    var root=host===body?{top:0,left:0,width:innerWidth,height:innerHeight}:host.getBoundingClientRect();
+    var tr=host.style.transform||'',rot=tr.indexOf('rotate(90deg)')>=0?1:tr.indexOf('rotate(-90deg)')>=0?2:0;
+    var w=rot?root.height:root.width,h=rot?root.width:root.height;
+    var scope=host===body?document:host,blocks=[];
+    var selectors=S.novel?'.pn-head,.pn-foot,.pn-sheet,.pn-running,.pn-folio':
+        home?'#top button,#top .ferry,#clock,#keys':'#panel button,#panel input,#panel [role=slider],#scrub,#leaveFailed,#folio';
+    var nodes=scope.querySelectorAll(selectors);
+    for(var i=0;i<nodes.length;i++){
+        var rect=nodes[i].getBoundingClientRect();
+        if(rect.width&&rect.height)blocks.push(localBox(rect,root,rot));
+    }
+    notice.style.left='0px';
+    notice.style.maxWidth=Math.max(1,w-18)+'px';
+    var bw=notice.offsetWidth,bh=notice.offsetHeight;
+    var spot=null;
+    if(home){
+        var top=$('top').getBoundingClientRect(),nav=$('categories').lastElementChild;
+        var left=nav?nav.getBoundingClientRect().right:0,right=$('phone').getBoundingClientRect().left;
+        if(right-left>=bw+22&&top.height>=bh+6)spot={x:(right+left-bw)/2,y:top.top+(top.height-bh)/2};
+        else blocks.push(localBox(top,root,rot));
+    }
+    if(!spot)spot=noticeSpot(w,h,bw,bh,blocks,!!(home||S.panel||S.novel&&$('pn').querySelector('.pn-bars:not([hidden])')));
+    notice.style.visibility=spot?'visible':'hidden';
+    if(spot){notice.style.left=spot.x+'px';notice.style.top=spot.y+'px';}
+}
+var noticeFrame=false;
+S.placeNotice=function(){
+    if(!notice||notice.hidden||noticeFrame)return;
+    noticeFrame=true;frame(function(){noticeFrame=false;placeNotice();});
+};
+var openedAt=now(),warned=false,noticeUntil=0,notice=null,lastCheck=0,clockTick;
+function checkpoint(){
+    if(!S.online||!S.alive||S.rebinding||S.blocked||document.hidden)return;
+    if(S.novel){PaperNovel.checkpoint();return;}
+    if(!S.reading||S.busy||!S.reader||S.reader.conflict||S.reader.issue)return;
+    var line=S.reader.strip;
+    if(line)line.saveNow();
+    if(S.reader.retrySave&&!S.reader.saving)S.retryPosition();
+    var anchor=S.readingAnchor&&S.readingAnchor();
+    if(anchor&&line&&line.mergeHints()){line.queueHint(true,true);return;}
+    if(anchor)call('viewport',{viewport:line?line.viewport():null,anchor:anchor},function(){},function(){},2500);
+}
+function clock(){
+    var d=new Date(),t=now(),lead=S.prefs.windowNotice||0;
+    var elapsed=window.performance&&performance.now?performance.now():t-openedAt;
+    // The applet may have started before this document. Keep saving until
+    // the original twenty-minute boundary even with the earlier warning.
+    var margin=20000,remaining=1200000-margin-elapsed,final=remaining<=30000;
+    if(remaining<=60000&&remaining>=-margin&&t-lastCheck>=(final?4000:8000)&&S.alive&&!document.hidden&&S.online){
+        lastCheck=t;checkpoint();
+    }
+    S.closingSoon=final&&S.alive&&!document.hidden;
+    var ready=lead&&S.alive&&!document.hidden;
+    if(ready&&!final&&!warned&&remaining<=lead*60000&&!S.modal&&!S.panel&&!S.busy){
+        warned=true;noticeUntil=t+4000;
+    }
+    var warning=final&&S.alive&&!document.hidden?pendingText():'';
+    if(ready&&(final||t<noticeUntil)||warning){
+        if(!notice){
+            notice=el('div',body);notice.id='pfWindow';
+            notice.setAttribute('role','timer');notice.setAttribute('aria-live','off');
+        }
+        notice.hidden=false;notice.classList.toggle('ending',final);
+        notice.classList.toggle('urgent',remaining<=10000);
+        notice.classList.toggle('saveWarning',!!warning);
+        var label=remaining<=0?'窗口即将关闭':final?'约 00:'+('0'+Math.ceil(remaining/1000)).slice(-2):
+            '窗口剩余约 '+Math.ceil(remaining/60000)+' 分钟';
+        if(warning)label=(lead?label+'　·　':'')+warning;
+        if(notice.textContent!==label)notice.textContent=label;
+        placeNotice();
+    }else if(notice){
+        notice.hidden=true;
+        if(notice.parentNode!==body)body.appendChild(notice);
+    }
+    var text=('0'+d.getHours()).slice(-2)+':'+('0'+d.getMinutes()).slice(-2);
+    if($('clock').textContent!==text)$('clock').textContent=text;
 }
 var paintTimer,color='';
 function palette(img){
@@ -329,7 +475,7 @@ S.cacheReport=function(clean){
     });
     if(lens.width&&lens.height)count(canvas,!!reader.temporary&&!lens.hidden,function(){lens.width=lens.height=0;});
     var line=reader.strip,b=report.buffer=line?line.snapshot():{up:0,down:0,inflight:0,bytes:0};
-    report.budget=line?line.budget*4:16*1024*1024;
+    report.budget=line?line.budget*4:32*1024*1024;
     report.pending=b.inflight;
     report.bytes=b.bytes;
     var live=[];
@@ -386,7 +532,44 @@ function books(){
     return list;
 }
 function byId(id){return find(S.books,id);}
+var tabMemory=[];
+function changeTab(next,zone){
+    var old=S.list[S.index];if(old)tabMemory[S.tab]=old.id;
+    S.tab=next;S.zone=zone;
+    var choices=books(),last=find(choices,tabMemory[next]);
+    S.index=last?choices.indexOf(last):0;
+    home();
+}
+function shelfKey(action,key,zone){
+    if(zone==='books'){
+        if(key==='L'&&action==='prev')return 'tabs';
+        if(key==='R'&&action==='next')return 'readBook';
+    }
+    if(zone==='settings'&&key==='R'&&action==='next')return 'ok';
+    if(zone==='settings'&&key==='L'&&action==='prev')return 'tabs';
+    return action;
+}
+function jumpIndex(index,delta,multi,count){
+    return clamp(index+delta*(multi?12:6),0,Math.max(0,count-1));
+}
+function directTarget(b){
+    var last=b.last||{},ed=find(b.editions,b.picked||last.edition);
+    if(!ed||ed.missing||(!last.vol&&!b.editionChosen&&b.editions.length>1))return null;
+    var id=last.edition===ed.id&&last.vol||ed.resume;
+    var vol=id?find(ed.volumes,id):ed.volumes[0];
+    if(!vol||!vol.available)return null;
+    var point=last.vol===vol.id?last:vol.pos||{};
+    if(point.missingImage)return null;
+    return {id:vol.id,page:point.page||0,y:point.y||0,image:point.image||''};
+}
+function readSelected(){
+    var b=S.list[S.index];if(!b){activate();return;}
+    var target=directTarget(b);
+    if(!target){detail(b);return;}
+    openVolume(target.id,target.page,target.y,target.image);
+}
 function footer(){
+    S.placeNotice();
     var keys=$('keys');clear(keys);
     function hint(name,title,fn){
         var k=button(keys,'',fn);
@@ -394,17 +577,33 @@ function footer(){
     }
     var d=S.scene==='detail',f=S.list[S.index],row=d&&S.detail?byId(S.detail.book):f;
     var labels=S.labels||{},ok=labels.ok||'确认',back=labels.back||'返回';
+    if(!d&&S.zone==='tabs'){
+        hint(labels.tabs||'← →','切换分类',function(){category(1);});
+        hint('↓','进入书架',activate);return;
+    }
+    if(!d&&S.zone==='settings'){
+        hint(labels.shoulderBack||'←','分类栏',function(){navigate('tabs');});
+        hint(labels.shoulderOpen||ok,'设置',activate);return;
+    }
     if(d)hint('← →','选卷',function(){S.detailZone='rail';focusDetail();});
-    else hint(labels.tabs||'← →','分类',function(){category(1);});
+    else{
+        if(innerWidth>innerHeight*1.42)el('span',keys,'bookNavHint','方向键 / 摇杆 选书');
+        hint(labels.shoulderBack||'↑','分类栏',function(){navigate('tabs');});
+        if(S.list.length>1&&labels.jump)hint(labels.jump,'快跳',function(){navigate('in');});
+    }
     if(row)hint(labels.favorite,row.favorite?'取消收藏':'收藏',favorite);
     if(!d&&S.list.length>1&&S.tab!==0)hint(labels.layout,S.multi?'单行':'网格',layout);
-    if(d)hint(back,'书架',backAction);
-    if(row)hint(ok,d?'打开':S.tab===0?'继续阅读':'详情',activate);
+    if(d)hint(labels.shoulderBack||back,'书架',backAction);
+    if(row){
+        var target=!d&&directTarget(row);
+        if(!d&&labels.shoulderOpen)hint(labels.shoulderOpen,target?(target.page?'续读':'阅读'):'详情',readSelected);
+        else hint(d&&labels.shoulderOpen||ok,d?'打开':S.tab===0?'继续阅读':'详情',activate);
+    }else hint(labels.shoulderOpen||ok,'查看书库',activate);
 }
 function head(){
     var nav=$('categories');clear(nav);
     tabs.forEach(function(label,i){
-        var item=button(nav,label,function(){S.tab=i;S.zone='books';S.index=0;home();});
+        var item=button(nav,label,function(){changeTab(i,'books');});
         if(i===S.tab)item.classList.add('active');
     });
     $('phone').onclick=function(){if(!S.online)reconnect();else toast('手机有响应');};
@@ -413,7 +612,7 @@ function head(){
 }
 function category(delta){
     if(S.scene==='detail'){backAction();return;}
-    S.tab=(S.tab+delta+tabs.length)%tabs.length;S.index=0;S.zone='books';home();
+    changeTab((S.tab+delta+tabs.length)%tabs.length,S.zone==='tabs'?'tabs':'books');
 }
 function layout(){
     if(S.tab===0)return;
@@ -494,7 +693,7 @@ function chooseEdition(){
     var choices=b.editions.map(function(ed){
         return [ed.name+' · '+ed.volumes.length+' 卷',function(){
             call('edition',{book:b.id,value:ed.id},function(){
-                b.picked=ed.id;detail(b,ed.id);
+                b.picked=ed.id;b.editionChosen=true;detail(b,ed.id);
             });
         }];
     });
@@ -551,7 +750,7 @@ function activate(){
     if(S.scene==='detail'){
         if(S.detailZone==='rail')openVolume(S.detail.vol);else $(S.detailZone).click();
     }else if(S.zone==='settings')S.settings(false);
-    else if(S.zone==='tabs'){S.zone='books';S.index=0;home();}
+    else if(S.zone==='tabs'){S.zone='books';focusHome();}
     else if(!S.list.length)$('stage').querySelector('button').click();
     else if(S.tab===0){
         var p=S.list[S.index].last;
@@ -578,14 +777,17 @@ function backAction(){
     }else if(S.zone!=='books'){S.zone='books';focusHome();}
     else{S.zone='tabs';focusHome();}
 }
-function navigate(action){
+function navigate(action,logical){
+    if(S.scene==='home')action=shelfKey(action,logical,S.zone);
+    if(action==='readBook'){readSelected();return true;}
+    if(action==='tabs'){S.zone='tabs';focusHome();return true;}
     var left=action==='left',right=action==='right',up=action==='up',down=action==='down',fast=action==='in'||action==='out';
     var delta=left||action==='out'?-1:1;
     if(action==='back'){backAction();return true;}
     if(action==='ok'){activate();return true;}
     if(action==='menu'||action==='settings'){S.settings(false);return true;}
     if(action==='favorite'||action==='bookmark'){favorite();return true;}
-    if(action==='recent'){S.index=0;S.tab=0;home();return true;}
+    if(action==='recent'){changeTab(0,'books');return true;}
     if(action==='dual'){layout();return true;}
     if(S.scene==='detail'){
         var ids=['read','begin','heart'],n=ids.indexOf(S.detailZone);
@@ -602,7 +804,7 @@ function navigate(action){
     }
     if(action==='prev'||action==='next'){category(action==='prev'?-1:1);return true;}
     if(S.zone==='settings'){
-        if(left){S.zone='tabs';S.tab=tabs.length-1;home();}
+        if(left){changeTab(tabs.length-1,'tabs');}
         else if(down){S.zone='books';focusHome();}
         else if(up)S.settings(false);
         return true;
@@ -610,17 +812,21 @@ function navigate(action){
     if(S.zone==='tabs'){
         if(left||right){
             if(right&&S.tab===tabs.length-1)S.zone='settings';
-            else{S.tab=clamp(S.tab+delta,0,tabs.length-1);S.index=0;home();}
+            else changeTab(clamp(S.tab+delta,0,tabs.length-1),'tabs');
         }else if(down)S.zone='books';
         focusHome();return true;
     }
     if(up&&(!S.multi||S.index<6))S.zone='tabs';
     else if(down&&(!S.multi||S.index+6>=S.list.length)){
-        // Shoulder-only fallback: ↓ exposes actionable confirm/back choices.
-        var b=S.list[S.index];
-        if(b)popup(b.title,'选择操作',[[S.tab===0?'继续阅读':'作品详情',activate],[b.favorite?'取消收藏':'收藏',favorite],['设置',function(){S.settings(false);}]]);
-        else activate();return true;
-    }else if(left||right||up||down||fast)S.index=clamp(S.index+(fast?delta*(S.multi?12:6):up?-6:down?6:delta),0,Math.max(0,S.list.length-1));
+        if(S.multi&&Math.floor(S.index/6)<Math.floor((S.list.length-1)/6))S.index=S.list.length-1;
+        else if(!S.labels||!S.labels.shoulderOpen){
+            var b=S.list[S.index];
+            if(b)popup(b.title,'选择操作',[[S.tab===0?'继续阅读':'作品详情',activate],[b.favorite?'取消收藏':'收藏',favorite],['设置',function(){S.settings(false);}]]);
+            else activate();
+            return true;
+        }
+    }else if(fast)S.index=jumpIndex(S.index,delta,S.multi,S.list.length);
+    else if(left||right||up||down)S.index=clamp(S.index+(up?-6:down?6:delta),0,Math.max(0,S.list.length-1));
     else return false;
     focusHome();return true;
 }
@@ -658,13 +864,13 @@ function resume(ticket){
         p.missing||e.edition.missing||!e.vol.available){
         toast('上次的书或进度有变化，请选择继续阅读',3200);return false;
     }
-    if(e.book.novel)PaperNovel.open(p.vol,false);
+    if(e.book.novel)PaperNovel.open(p.vol,false,null,true);
     else S.open({vol:p.vol,page:p.page,image:p.image,y:p.y,base:p.rev,anchor:ticket.anchor,why:'reentry'});
     return true;
 }
 var startup;
 function start(){
-    clock();setInterval(clock,15000);
+    clock();clearInterval(clockTick);clockTick=setInterval(clock,1000);
     function fail(msg){
         $('start').hidden=false;$('start').querySelector('b').textContent=msg;
         clearTimeout(startup);startup=setTimeout(function(){
@@ -706,15 +912,20 @@ function resized(){
 listen(window,'resize',resized);
 if(window.visualViewport){listen(window.visualViewport,'resize',resized);listen(window.visualViewport,'scroll',resized);}
 listen(document,'fullscreenchange',resized);listen(document,'webkitfullscreenchange',resized);
-listen(window,'pageshow',function(e){if(e.persisted)reconnect();});
+listen(window,'pageshow',function(e){
+    if(e.persisted){clearInterval(clockTick);clockTick=setInterval(clock,1000);reconnect();}
+});
 listen(window,'pagehide',function(){
+    clearInterval(clockTick);if(notice)notice.hidden=true;
     if(S.novel)PaperNovel.discard();
+    var anchor=S.readingAnchor&&S.readingAnchor(),audit;
+    if(S.closeReadingWindow)try{audit=S.closeReadingWindow();}catch(ignore){}
     S.report('exit');S.alive=false;clearTimeout(startup);paint();
     if(S.id){
         try{
             var x=new XMLHttpRequest();x.open('POST',unique('/api/shelf?do=leave'),true);
             x.setRequestHeader('X-Lab',sid);x.setRequestHeader('Content-Type','application/json');
-            x.send(JSON.stringify({op:'leave',id:S.id,anchor:S.readingAnchor&&S.readingAnchor()}));
+            x.send(JSON.stringify({op:'leave',id:S.id,anchor:anchor,audit:audit}));
         }catch(ignore){}
     }
     // A restored document must reconnect to the phone before showing any library data.

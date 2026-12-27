@@ -324,6 +324,24 @@ public class NovelTest {
         assertThrows(IllegalArgumentException.class,()->Fiction.style(obj("animation",3)));
         assertThrows(IllegalArgumentException.class,()->Fiction.style(obj("swipeLight",-1)));
     }
+    @Test public void removedNovelAndBookmarksRestoreWithoutReopeningIt()throws Exception{
+        String id=v.edition.book.id;
+        try(Fiction.Session phone=db.novels.new Session("phone")){
+            JSONObject init=open(phone);
+            save(phone,init,2,13254,0);
+            assertTrue(phone.request(obj("job","bookmark","chapter",1,"offset",13254,
+                "token",init.get("token"),"add",true)).getBoolean("added"));
+        }
+        db.change(id,"removed",true);
+        JSONObject backup=db.backup(false,true);
+        assertFalse(db.backup(false,false).getJSONObject("books").has(id));
+        db.verifyFiles(backup);db.restore(backup,false,false);
+        db.change(id,"removed",false);
+        db.restore(backup,false,true);
+        assertFalse(db.enabled(id));
+        assertEquals(13254,db.last(id).getInt("offset"));
+        assertEquals(1,db.record(id).getJSONArray("novelMarks").length());
+    }
     @Test public void novelBookmarksAreIndependentAndPortable()throws Exception{
         try(Fiction.Session phone=db.novels.new Session("phone");Fiction.Session ns=db.novels.new Session("ns")){
             JSONObject init=open(phone),peer=open(ns);

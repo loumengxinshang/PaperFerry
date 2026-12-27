@@ -25,6 +25,9 @@ final class PhoneStore {
         return shared;
     }
     final ContentResolver resolver;
+    // Local picker hints only. A remembered URI never grants access to an export.
+    private final SharedPreferences folders;
+    enum Folder { BOOKS, LOGS, BACKUPS }
     final AndroidEngine renderer;
     final Handler main=new Handler(Looper.getMainLooper());
     final ExecutorService io=Executors.newSingleThreadExecutor();
@@ -39,6 +42,7 @@ final class PhoneStore {
     volatile int totalFiles,changed;
     final AtomicBoolean checked=new AtomicBoolean(),scanning=new AtomicBoolean();
     PhoneStore(Context app){
+        folders=app.getSharedPreferences("pickerFolders",Context.MODE_PRIVATE);
         covers.allowCoreThreadTimeOut(true);
         log=LabService.records(app).log;
         artwork=new CoverLoader(this,new File(app.getCacheDir(),"covers-v1"));
@@ -46,6 +50,7 @@ final class PhoneStore {
         opening=io.submit(()->{
             library=new Library(new File(app.getFilesDir(),"library"),renderer);
             library.log=log;
+            reconcileGrants(library);
             library.aheadMode=app.getSharedPreferences("lab",0).getInt("aheadMode",2);
             library.time.pauseMinutes=app.getSharedPreferences("lab",0).getInt("pauseMinutes",5);
             status=library.warning.isEmpty()?"已加载 "+library.index.books.size()+" 本":library.warning;
@@ -55,8 +60,11 @@ final class PhoneStore {
     Library await()throws Exception{return opening.get();}
     interface Work {void run()throws Exception;}
     interface Result {void finish(String error);}
-    void submit(Work task,Result done){
-        io.execute(()->{
+    void submit(Work task,Result done){submit(io,task,done);}
+    // Serialize destination checks and creation with import and detachment.
+    void submitExport(Work task,Result done){submit(scan,task,done);}
+    private void submit(ExecutorService worker,Work task,Result done){
+        worker.execute(()->{
             try{task.run();main.post(()->done.finish(""));}
             catch(Exception e){log.failure("phoneTask",e);String msg=error(e);main.post(()->done.finish(msg));}
         });
@@ -72,10 +80,34 @@ final class PhoneStore {
             return "文件损坏、加密或无法直接读取，请检查原文件和授权";
         return "操作失败 · "+err.getClass().getSimpleName();
     }
-    static Intent picker(boolean export){
+    private Uri remembered(Folder kind){
+        String raw=folders.getString(kind.name(),"");
+        if(raw.isEmpty())return null;
+        Uri tree=Uri.parse(raw);
+        try{rootId(tree);return tree;}
+        catch(RuntimeException invalid){return null;}
+    }
+    private void remember(Folder kind,Uri tree){
+        folders.edit().putString(kind.name(),tree.toString()).apply();
+    }
+    static String location(Uri tree){
+        if(!DocumentsContract.isTreeUri(tree))return "原目录不可用";
+        String id=DocumentsContract.getTreeDocumentId(tree);
+        return id.startsWith("primary:")?"内部存储 / "+id.substring(8):id;
+    }
+    String lastLogFolder(){
+        Uri tree=remembered(Folder.LOGS);
+        return tree==null?"":location(tree);
+    }
+    Intent picker(Folder kind,Uri current){
+        boolean export=kind!=Folder.BOOKS;
         int flags=Intent.FLAG_GRANT_READ_URI_PERMISSION|
                 (export?Intent.FLAG_GRANT_WRITE_URI_PERMISSION:Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION);
-        return new Intent(Intent.ACTION_OPEN_DOCUMENT_TREE).addFlags(flags);
+        Intent intent=new Intent(Intent.ACTION_OPEN_DOCUMENT_TREE).addFlags(flags);
+        Uri tree=current==null?remembered(kind):current;
+        if(tree!=null&&DocumentsContract.isTreeUri(tree))intent.putExtra(DocumentsContract.EXTRA_INITIAL_URI,
+                DocumentsContract.buildDocumentUriUsingTree(tree,DocumentsContract.getTreeDocumentId(tree)));
+        return intent;
     }
     static Intent novelPicker(){
         // Some file managers label EPUB as ZIP or generic binary. Validate the
@@ -149,10 +181,16 @@ final class PhoneStore {
                 return file;
             }
         }
+        private void complete(Cursor cursor)throws IOException{
+            Bundle extras=cursor.getExtras();
+            if(extras.getBoolean(DocumentsContract.EXTRA_LOADING))throw new IOException("来源仍在加载，请稍后刷新");
+            if(extras.get(DocumentsContract.EXTRA_ERROR)!=null)throw new IOException("来源未能完整返回目录，请稍后刷新");
+        }
         Scan.Node root()throws IOException{
             Uri u=DocumentsContract.buildDocumentUriUsingTree(tree,rootId(tree));
             try(Cursor c=resolver.query(u,columns,null,null,null)){
                 if(c==null||!c.moveToFirst())throw new FileNotFoundException();
+                complete(c);
                 Scan.Node n=parse(c);
                 require(n.directory&&!n.name.matches("(?i)downloads?"),"仅可选择专用的书籍子目录");return n;
             }
@@ -163,7 +201,7 @@ final class PhoneStore {
             try(Cursor c=resolver.query(target,columns,null,null,null)){
                 if(c==null)throw new IOException("来源暂时离线，请稍后刷新");
                 while(c.moveToNext())nodes.add(parse(c));
-                if(c.getExtras().getBoolean(DocumentsContract.EXTRA_LOADING))throw new IOException("来源仍在加载，请稍后刷新");
+                complete(c);
             }
             return nodes;
         }
@@ -186,10 +224,29 @@ final class PhoneStore {
         if(granted(tree))try{resolver.releasePersistableUriPermission(tree,Intent.FLAG_GRANT_READ_URI_PERMISSION);}
         catch(SecurityException ignored){}
     }
+    // Only book imports take persistent tree grants. A process can die between
+    // updating the index and releasing a grant. Never infer emptiness from a broken index.
+    private void reconcileGrants(Library lib){
+        if(lib.requiresIndexRecovery())return;
+        Set<String> bound=new HashSet<>();
+        for(Source source:lib.index.sources)bound.add(source.tree);
+        for(UriPermission grant:new ArrayList<>(resolver.getPersistedUriPermissions())){
+            Uri tree=grant.getUri();
+            if(grant.isReadPermission()&&!grant.isWritePermission()&&DocumentsContract.isTreeUri(tree)
+                    &&!bound.contains(tree.toString()))release(tree);
+        }
+        Uri previous=remembered(Folder.BOOKS);
+        if(previous!=null&&!bound.contains(previous.toString()))folders.edit().remove(Folder.BOOKS.name()).apply();
+    }
+    private void unbind(Library lib,Uri tree)throws IOException{
+        lib.remove(tree.toString());
+        release(tree);
+        if(tree.equals(remembered(Folder.BOOKS)))folders.edit().remove(Folder.BOOKS.name()).apply();
+    }
     void detach(String uri,Result done){
         scan.execute(()->{
             String msg="";
-            try{library.remove(uri);release(Uri.parse(uri));status="已解除来源关联，未改动原书";}
+            try{unbind(await(),Uri.parse(uri));status="已解绑，原书和阅读记录已保留";}
             catch(Exception e){msg=error(e);}
             String report=msg;main.post(()->done.finish(report));
         });
@@ -202,35 +259,48 @@ final class PhoneStore {
             int errors=0,ignored=0,moved=0,unchanged=0,uncertain=0,missing=0;
             Set<String> txt=new HashSet<>(),epub=new HashSet<>();
             boolean comicOnly=false;
+            int unbound=0;
             try{
                 Library lib=await();
                 List<Source> roots=new ArrayList<>(lib.index.sources);
+                // Recheck legacy empty entries first. An offline/error response
+                // is not a successful scan and must preserve the old binding.
+                if(add==null)roots.sort(Comparator.comparing(source->!source.files.isEmpty()));
                 Scan.Node selected=null;
                 if(add!=null){
                     boolean file=NOVEL_FILE.equals(mode);
                     if(file)require("content".equals(add.getScheme())&&!DocumentsContract.isTreeUri(add),"请选择手机中的小说文件");
                     else rootId(add);
                     String layout=file?NOVEL_FILE:importLayout(roots,add.toString(),mode);
-                    boolean had=granted(add);
-                    try{
-                        resolver.takePersistableUriPermission(add,Intent.FLAG_GRANT_READ_URI_PERMISSION);
-                        Saf provider=new Saf(add);
-                        selected=file?provider.document():provider.root();
-                        roots.clear();
-                        roots.add(new Source(add.toString(),selected.name,layout));
-                    }catch(Exception e){if(!had)release(add);throw e;}
+                    Saf provider=new Saf(add);
+                    selected=file?provider.document():provider.root();
+                    roots.clear();
+                    roots.add(new Source(add.toString(),selected.name,layout));
                 }
                 for(Source src:roots){
                     Uri tree=Uri.parse(src.tree);
                     try{
-                        if(!granted(tree))throw new SecurityException();
+                        if(add==null&&!granted(tree))throw new SecurityException();
                         Saf provider=new Saf(tree);
                         boolean file=NOVEL_FILE.equals(src.mode);
                         Scan.Node root=selected!=null?selected:file?provider.document():provider.root();
                         Scan job=new Scan(new Source(src.tree,root.name,src.mode),provider,lib.index,full,
                                 (files,folders,skipped)->status="正在扫描 · "+(totalFiles+files)+" 个文件 · "+folders+" 个目录");
                         Source result=file?job.single(root):job.run(root);
+                        if(!file&&result.files.isEmpty()){
+                            if(job.previous!=null){unbind(lib,tree);unbound++;}
+                            else release(tree);
+                            ignored+=job.skipped;
+                            if(add!=null)msg="未找到支持的书籍，"+(job.previous==null?"文件夹未绑定":"已解绑该文件夹");
+                            continue;
+                        }
+                        // Inspect a new selection with its temporary grant first.
+                        if(add!=null&&!granted(tree)){
+                            resolver.takePersistableUriPermission(tree,Intent.FLAG_GRANT_READ_URI_PERMISSION);
+                            if(!granted(tree))throw new SecurityException();
+                        }
                         lib.update(result);
+                        if(add!=null&&!file)remember(Folder.BOOKS,tree);
                         for(Entry e:result.files)if(e.text())(e.ext.equals("epub")?epub:txt).add(e.doc);
                         comicOnly|=src.mode.equals("comic");
                         totalFiles+=result.files.size();changed+=job.changed;ignored+=job.skipped;moved+=job.relocated;
@@ -250,10 +320,11 @@ final class PhoneStore {
                         changed+" 项检查 · "+unchanged+" 项沿用 · "+ignored+" 项忽略"+
                         (moved>0?" · "+moved+" 项重新定位":"")+(uncertain>0?" · "+uncertain+" 项需手动定位":"")+
                         (missing>0?" · "+missing+" 个旧文件未找到，原记录保留":"")+
+                        (unbound>0?" · 已解绑 "+unbound+" 个空目录":"")+
                         (errors>0?" · "+errors+" 项异常":"")+(msg.isEmpty()?"":"\n"+msg);
+                if(add!=null&&totalFiles==0&&!msg.isEmpty())status=msg;
                 if(add!=null&&msg.isEmpty()&&missing==0&&uncertain==0){
-                    status=totalFiles==0?"未找到支持的文件，请选择含 PDF、图片、TXT 或 EPUB 的文件夹":
-                            "导入完成"+counts+" · 书库共 "+lib.index.books.size()+" 本"+(errors>0?" · "+errors+" 个文件异常":"");
+                    status="导入完成"+counts+" · 书库共 "+lib.index.books.size()+" 本"+(errors>0?" · "+errors+" 个文件异常":"");
                     if(comicOnly)status="该目录仅扫描漫画。请在书库管理中点「同时导入小说」。";
                 }
             }catch(Exception e){log.failure("scanError",e);msg=error(e);status=msg;}
@@ -276,9 +347,10 @@ final class PhoneStore {
     // distinct local directory can receive exports. Source grants stay read-only.
     void export(Uri tree,String file,String mime,WriterTask writer)throws Exception{
         Set<Uri> protectedTrees=new HashSet<>();
-        for(Source source:await().index.sources)if(!NOVEL_FILE.equals(source.mode))protectedTrees.add(Uri.parse(source.tree));
-        for(UriPermission p:resolver.getPersistedUriPermissions())if(p.isReadPermission()&&DocumentsContract.isTreeUri(p.getUri()))
-            protectedTrees.add(p.getUri());
+        Library lib=await();
+        require(!lib.requiresIndexRecovery(),"书库索引异常，请先在书库管理中恢复");
+        // A picker hint or a stale Android grant is not a bound book source.
+        for(Source source:lib.index.sources)if(!NOVEL_FILE.equals(source.mode))protectedTrees.add(Uri.parse(source.tree));
         String dest=destination(tree,protectedTrees);
         require(file.matches("NS2-(config|progress|results|http|portal)-[0-9]+\\.(json|md|csv)")||file.matches("PaperFerry-Logs-[0-9]+\\.zip"),"导出文件名无效");
         Uri parent=DocumentsContract.buildDocumentUriUsingTree(tree,dest);
@@ -288,6 +360,7 @@ final class PhoneStore {
             if(stream==null)throw new IOException("无法写入所选导出目录");
             writer.write(stream);
         }
+        remember(file.startsWith("PaperFerry-Logs-")?Folder.LOGS:Folder.BACKUPS,tree);
     }
     static String destination(Uri tree,Set<Uri> sources){
         String dest=rootId(tree);
@@ -301,7 +374,7 @@ final class PhoneStore {
                 require(!target.matches("[^:]+:downloads?(/.*)?"),"请在 Download 外选择独立的导出目录");
                 continue;
             }
-            require(!target.equals(root)&&!target.startsWith(root+"/"),"导出目录不能位于任何书库来源内");
+            require(!target.equals(root)&&!target.startsWith(root+"/"),"所选文件夹是书库来源或其子目录。请重新选择书库以外的文件夹。");
         }
         return dest;
     }

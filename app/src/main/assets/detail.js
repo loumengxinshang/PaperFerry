@@ -18,14 +18,29 @@ function pageBounds(){
 function clearMap(){
     clearTimeout(fade);clearTimeout(hide);map.hidden=true;map.style.opacity='0';
 }
+var mapTick=0;
 function showMap(){
+    // Keep the image transform at input speed. The overview changes by
+    // fractions of a pixel and does not need a layout update every frame.
+    var time=Date.now();
+    if(!map.hidden&&time-mapTick<65)return;
+    if(!S.reading||S.panel||S.getPrefs().minimap){
+        if(!map.hidden)clearMap();
+        return;
+    }
+    mapTick=time;
     var p=pageBounds();
-    if(!p||!S.reading||S.panel||S.getPrefs().minimap){clearMap();return;}
+    if(!p){clearMap();return;}
     var scale=Math.min(S.w*.15/p.w,S.h*.22/p.h,155/p.w,162/p.h);
     var w=Math.max(14,Math.round(p.w*scale)),h=Math.max(12,Math.round(p.h*scale));
-    map.style.width=w+'px';map.style.height=h+'px';
+    if(map.style.width!==w+'px')map.style.width=w+'px';
+    if(map.style.height!==h+'px')map.style.height=h+'px';
     var width=Math.min(w,Math.max(3,w*S.w/p.w)),height=Math.min(h,Math.max(3,h*S.h/p.h));
-    place(map.firstChild,bounds(clamp(-p.x/p.w*w,0,w-width),clamp(-p.y/p.h*h,0,h-height),width,height));
+    // Keep sub-pixel geometry on the overview, but only move its marker.
+    var marker=map.firstChild.style;
+    if(marker.width!==width+'px')marker.width=width+'px';
+    if(marker.height!==height+'px')marker.height=height+'px';
+    marker.transform='translate('+clamp(-p.x/p.w*w,0,w-width)+'px,'+clamp(-p.y/p.h*h,0,h-height)+'px)';
     clearTimeout(fade);clearTimeout(hide);
     map.hidden=false;map.style.opacity='1';
     fade=setTimeout(function(){
@@ -38,7 +53,7 @@ function sourcePieces(){
     var list=[];
     for(var i=0;i<sheet.children.length;i++){
         var block=sheet.children[i],img=S.reader.strip?block:block.firstChild;
-        if(img&&img._piece)list.push(img._piece);
+        if(img&&!img._blank&&img._piece)list.push(img._piece);
     }
     return list;
 }
@@ -46,7 +61,7 @@ function clearLayer(){
     while(fine.firstChild)S.release(fine.firstChild);
 }
 function stop(){
-    serial++;clearTimeout(delay);
+    serial++;clearTimeout(delay);delay=null;
     if(!job)return;
     clearTimeout(job.timer);
     job.rows.forEach(function(row){if(row.next)S.release(row.next);});
@@ -97,7 +112,7 @@ function area(k,view,magnification){
 function request(){
     var r=S.reader,t=r.temporary,p=r.current;
     if(!p||!t&&fine.firstChild||!S.alive||!S.reading||S.busy||S.rebinding||S.blocked||!S.online||S.panel||S.modal||document.hidden||
-       r.strip&&(r.strip.loading||r.strip.motion||r.strip.targetZoom!==r.strip.zoom))return;
+       r.strip&&(r.strip.loading||r.strip.blankCount||r.strip.motion||r.strip.targetZoom!==r.strip.zoom))return;
     var viewport=t?t.view:bounds(0,0,S.w,S.h),scale=t?t.scale*t.pixel:1;
     if(r.strip&&r.strip.zoom<1){
         var limit=pageBounds(),x=Math.max(viewport.x,limit.x);
@@ -146,9 +161,19 @@ function request(){
     }
     load();load();
 }
+var due=0;
+function afterMotion(){
+    var left=due-Date.now();
+    if(left>0){delay=setTimeout(afterMotion,left);return;}
+    delay=null;
+    if(!S.panel&&!S.modal&&S.reading)request();
+}
 function postpone(){
-    stop();
-    if(!S.panel&&!S.modal&&S.reading)delay=setTimeout(request,350);
+    // A long drag only moves the deadline. Do not rebuild a timer every frame.
+    if(job||S.panel||S.modal||!S.reading)stop();
+    if(S.panel||S.modal||!S.reading)return;
+    due=Date.now()+350;
+    if(delay==null)delay=setTimeout(afterMotion,350);
 }
 function changed(show){
     clearLayer();
@@ -171,6 +196,7 @@ function hold(on,x,y,touch){
     if(!on){
         if(!r.temporary)return;
         stop();r.temporary=null;lens.hidden=true;lens.width=lens.height=0;
+        if(r.strip&&r.strip.blankCount)r.strip.fillVisible();
         if(!fine.firstChild)postpone();
         return;
     }
@@ -188,6 +214,7 @@ function reset(){
     hold(false);stop();clearLayer();clearMap();
 }
 S.vision={move:shift,hold:hold,changed:changed,reset:reset,stop:stop,map:showMap,clearMap:clearMap,
+    pendingImages:function(add){if(job)job.rows.forEach(function(r){add(r.next);});},
     schedule:postpone,pending:function(){return !!job;},bounds:bounds};
 S.listen(window,'pagehide',reset);
 }(window.Shelf));

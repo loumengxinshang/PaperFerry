@@ -1,8 +1,8 @@
-# 从源码构建 2.1.0
+# 从源码构建 2.2.0
 
-[下载 2.1.0](https://github.com/loumengxinshang/PaperFerry/releases/tag/v2.1.0) · [校验安装包](#校验安装包) · [更新记录](../CHANGELOG.md)
+[下载 2.2.0](https://github.com/loumengxinshang/PaperFerry/releases/tag/v2.2.0) · [校验安装包](#校验安装包) · [更新记录](../CHANGELOG.md)
 
-纸渡 2.1.0 的应用 ID 为 `lab.ns2.browser`，版本码为 `37`。最低 Android 8.0（API 26），目标 API 35。
+纸渡 2.2.0 的应用 ID 为 `lab.ns2.browser`，版本码为 `52`。最低 Android 8.0（API 26），目标 API 35。
 
 工程使用 JDK 21、Gradle 8.9、Android Gradle Plugin 8.7.3、Android SDK 35 和 Build Tools 34.0.0。设置 JAVA_HOME、ANDROID_HOME，并将 JDK 的 bin 目录加入 PATH。首次使用 Wrapper 需要获取 Gradle 和构建依赖。离线时要事先备齐这些依赖，运行模拟测试还需要 Robolectric 对应的 Android 运行库。
 
@@ -24,25 +24,25 @@
 ```powershell
 .\scripts\build.ps1 -Check -Offline -VerifyUpgrade -GradlePath $gradle -TestHome $tools
 .\scripts\verify_release.ps1
-Get-FileHash -Algorithm SHA256 .\dist\PaperFerry-v2.1.0.apk
+Get-FileHash -Algorithm SHA256 .\dist\PaperFerry-v2.2.0.apk
 ```
 
 只有显式指定维护者选项才在脚本中选择历史本地调试签名身份。Release 保持不可调试。脚本检查包名、版本、权限、证书、签名方案和对齐，并输出 SHA-256。没有原签名身份请用通用构建。签名验证不包括连接设备或覆盖安装。
 
 使用空目录重新解压源码、相同依赖和原签名环境可复核交付 APK。仓库未包含私有测试环境或个人文件。
 
+有 Node.js 时，在仓库根目录运行 `node scripts/continuous_test.cjs` 可离线检查连读的双向移动、预读上限、内存压力恢复和离开清理。另运行 `node scripts/motion_test.cjs` 检查三个速度档的摇杆、方向键、动画回调延迟、脚本整体暂停、反向与松手。`node scripts/viewport_test.cjs` 检查并发限制、视口合并、优先更新和常规轮询间隔。以上均为模拟测试，真机速度需另测。
+
 ## 校验安装包
 
-以下以已发布的 2.1.0 为例。请在[对应版本的发布页](https://github.com/loumengxinshang/PaperFerry/releases)下载 APK 和 `SHA256SUMS.txt`，放在同一目录。用 PowerShell 计算 APK 的 SHA-256，并与清单里**同名文件**的记录比对。
+以下以已发布的 2.2.0 为例。请在[对应版本的发布页](https://github.com/loumengxinshang/PaperFerry/releases)下载 APK 和 `SHA256SUMS.txt`，放在同一目录。用 PowerShell 计算 APK 的 SHA-256，并与清单里**同名文件**的记录比对。
 
 ```powershell
-Get-FileHash -Algorithm SHA256 .\PaperFerry-v2.1.0.apk
+Get-FileHash -Algorithm SHA256 .\PaperFerry-v2.2.0.apk
 Get-Content -LiteralPath .\SHA256SUMS.txt
 ```
 
-2.1.0 正式版 APK 的 SHA-256 为 `153026059e5ebb87948a7aa353250c03ce724a0b83c3ccf94141af4c6df29565`。
-
-有 Android SDK 的用户还可运行 `apksigner verify --verbose --print-certs PaperFerry-v2.1.0.apk`。正式包的应用 ID 为 `lab.ns2.browser`，原签名证书的 SHA-256 为 `31304bd2ca1d8220c02157b2ec09d6219eeba5eedc7aaeb83a03ffad4f648a89`。签名或文件校验不符时，请保留现有应用与数据，重新核对下载来源。
+有 Android SDK 的用户还可运行 `apksigner verify --verbose --print-certs PaperFerry-v2.2.0.apk`。正式包的应用 ID 为 `lab.ns2.browser`，原签名证书的 SHA-256 为 `31304bd2ca1d8220c02157b2ec09d6219eeba5eedc7aaeb83a03ffad4f648a89`。签名或文件校验不符时，请保留现有应用与数据，重新核对下载来源。
 
 ## 准备发布文件
 

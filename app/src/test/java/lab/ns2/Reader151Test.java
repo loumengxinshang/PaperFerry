@@ -12,6 +12,7 @@ import java.time.Duration;
 import java.util.*;
 import java.util.concurrent.atomic.AtomicInteger;
 import org.json.JSONObject;
+import java.time.LocalDate;
 import org.junit.Test;
 import org.junit.runner.RunWith;
 import org.robolectric.*;
@@ -227,6 +228,101 @@ public class Reader151Test {
             }
         }
     }
+    private String beginAudit(ReaderHub hub,int run)throws Exception{
+        String id=landed(hub,run).getString("id");
+        hub.request("local",obj("id",id,"op","plan","vol",vol.id,"seq",1,"page",50));
+        hub.request("local",obj("id",id,"op","display","seq",1,"order",1,"page",50,
+                "audit",obj("seq",1,"startCount",2,"peak",100)));
+        return id;
+    }
+    @Test public void cacheSummarySurvivesRestartAndRespectsClear()throws Exception{
+        File dir=Files.createTempDirectory("pf-cache-history").toFile();
+        Diagnostics log=db.log=new Diagnostics(dir,true,false);
+        try(ReaderHub hub=new ReaderHub(db)){
+            String id=beginAudit(hub,11);
+            assertFalse(hub.request("local",obj("op","cacheHistory","id",id)).has("previous"));
+            JSONObject done=obj("seq",1,"before",5,"released",5,"left",0,"checked",1,
+                    "peak",38701002,"t48",999,"name","do-not-store","tier","not-a-number");
+            hub.request("local",obj("op","home","id",id,"seq",2,"audit",done));
+            // A late poll after home cannot reopen the completed reading.
+            hub.request("local",obj("op","poll","id",id,"poll",1,"scene","read","audit",done));
+            JSONObject result=hub.request("local",obj("op","cacheHistory","id",id)).getJSONObject("previous");
+            assertEquals(1,result.getInt("result"));
+            assertEquals(999,result.getJSONObject("metrics").getLong("t48"));
+            assertFalse(result.has("client"));
+            assertFalse(result.getJSONObject("metrics").has("tier"));
+        }
+        String text=archive(log,0,0).get("cache.jsonl");
+        assertTrue(text.contains("cacheCheck"));
+        assertFalse(text.contains("do-not-store"));
+        Diagnostics fresh=new Diagnostics(dir,true,false);
+        assertEquals(38701002,fresh.previousCheck(Collections.emptySet()).getJSONObject("previous")
+                .getJSONObject("metrics").getInt("peak"));
+        fresh.clear();
+        assertFalse(fresh.previousCheck(Collections.emptySet()).has("previous"));
+    }
+    @Test public void readingTrialExportsOnlyBoundedCounters()throws Exception{
+        Diagnostics log=new Diagnostics(Files.createTempDirectory("pf-trial").toFile(),true,true);
+        Diagnostics.Check check=log.beginCheck();
+        JSONObject sample=obj("selected",64,"fixed",1,"third",1,"quality",2,"speed",2,
+                "gate",4,"t64",2021,"longWaits",1,"waitMs",167,"maxJobs",3,"thirdStarts",6,
+                "thirdStops",2,"zoomKept",4,"frameCount",138,"frameLate",3,"framePeak",208,
+                "shortFrames",2,"readyShort",1,"shortPeak",92,
+                "blanks",3,"filled",2,"fillMs",156,"fillPeak",91,
+                "guardPolls",11,"pollPeak",32,"panPeak",32,"panStalls",0,"inputMs",2,
+                "frameStalls",1,"readyStalls",1,"readyPeak",208,"moveMs",4,"transformMs",1,
+                "bandMs",2,"swapMs",2,"loadPeak",305,"decodePeak",17);
+        JSONObject input=new JSONObject(sample.toString());
+        input.put("path","do-not-export");input.put("client","do-not-export");
+        input.put("peak",-7);input.put("denied",1.5);input.put("t16",1000000001);
+        log.check(check,"anonymous",input,0);
+        JSONObject counters=log.previousCheck(Collections.emptySet()).getJSONObject("previous").getJSONObject("metrics");
+        assertEquals(sample.length(),counters.length());
+        for(Iterator<String> it=sample.keys();it.hasNext();){
+            String key=it.next();assertEquals(sample.getLong(key),counters.getLong(key));
+        }
+        input.put("event","scroll");input.put("dir",-1);log.remote("anonymous",input);
+        Map<String,String> bundle=archive(log,0,0);
+        assertTrue(bundle.get("summary.txt").contains("maxJobs"));
+        assertFalse(bundle.get("summary.txt").contains("第三请求"));
+        assertTrue(bundle.get("summary.txt").contains("readyStalls"));
+        assertTrue(bundle.get("summary.txt").contains("日常连读采样 138 帧 · 50～94 ms 2 次（已就绪 1 次）"));
+        JSONObject window=new JSONObject(bundle.get("performance.jsonl").trim());
+        assertEquals(-1,window.getInt("dir"));
+        assertEquals(208,window.getInt("readyPeak"));
+        assertEquals(11,window.getInt("guardPolls"));
+        assertFalse(bundle.get("performance.jsonl").contains("do-not-export"));
+        assertFalse(bundle.get("cache.jsonl").contains("do-not-export"));
+    }
+    @Test public void timeoutCannotBeConvertedToSuccessfulCleanupByLateLeave()throws Exception{
+        db.log=new Diagnostics(Files.createTempDirectory("pf-lost").toFile(),true,false);
+        try(ReaderHub hub=new ReaderHub(db)){
+            long[] t={1};hub.clock=()->t[0];
+            String id=beginAudit(hub,12);
+            t[0]+=ReaderHub.LIVE+2;
+            hub.request("local",obj("op","leave","id",id,
+                    "audit",obj("seq",1,"before",2,"released",2,"left",0,"checked",1)));
+            JSONObject last=db.log.previousCheck(Collections.emptySet()).getJSONObject("previous");
+            assertEquals(0,last.getInt("result"));assertEquals(3,last.getInt("reason"));
+            assertEquals(100,last.getJSONObject("metrics").getInt("peak"));
+        }
+    }
+    @Test public void previousCheckKeepsUnknownAndResidualDistinct()throws Exception{
+        Diagnostics log=new Diagnostics(Files.createTempDirectory("pf-residual").toFile(),true,true);
+        Diagnostics.Check old=log.beginCheck(),now=log.beginCheck();
+        log.check(now,"a",obj("before",3,"left",1,"released",2,"checked",1),2);
+        log.check(old,"b",obj("before",4,"left",0,"released",4,"checked",1),1);
+        assertEquals(2,log.previousCheck(Collections.emptySet()).getJSONObject("previous").getInt("result"));
+        assertEquals(1,log.previousCheck(Collections.singleton(now.begin)).getJSONObject("previous").getInt("result"));
+        log.check(log.beginCheck(),"c",obj("before",4,"left",0,"released",3,"checked",1),1);
+        assertEquals(0,log.previousCheck(Collections.emptySet()).getJSONObject("previous").getInt("result"));
+        Diagnostics.Check stale=log.beginCheck();
+        log.clear();log.check(stale,"d",obj("peak",7),3);
+        assertFalse(log.previousCheck(Collections.emptySet()).has("previous"));
+        log.enabled=false;
+        assertNull(log.beginCheck());
+        assertFalse(log.previousCheck(Collections.emptySet()).getBoolean("enabled"));
+    }
     private JSONObject landed(ReaderHub hub,int run)throws Exception{
         hub.arrival("check"+run,"local");
         hub.landing("check"+run,"page-"+run,"local","synthetic-agent");
@@ -256,6 +352,21 @@ public class Reader151Test {
             hub.request("local",obj("id",id,"op","leave"));
             assertFalse(landed(hub,3).has("resume"));
             assertEquals(rev,db.revision(book));
+        }
+    }
+    @Test public void continuousQualityAndNoticeDefaults()throws Exception{
+        JSONObject prefs=db.prefs("ns","");
+        assertEquals(2,prefs.getInt("windowNotice"));
+        assertEquals(1,prefs.getInt("fullscreen"));
+        db.settings("ns","",obj("windowNotice",0),false);
+        assertEquals(0,db.prefs("ns","").getInt("windowNotice"));
+        for(int quality=0;quality<3;quality++){
+            prefs.put("quality",quality);
+            Render band=new Render(1,1728,prefs,0,0,1,.2);
+            assertEquals(new int[]{2039,1440,2851}[quality],band.edge);
+            assertEquals(new int[]{90,80,95}[quality],band.compression);
+            int[] size=band.dimensions(1000,1417,2100000);
+            assertTrue((long)size[0]*size[1]<=2100000);
         }
     }
     @Test public void sharedForegroundAndBackgroundBandEncodeOnce()throws Exception{
@@ -299,7 +410,9 @@ public class Reader151Test {
             JSONObject prefs=library.prefs("ns",book);
             assertNotNull(bands.take(v,new Render(50,1280,prefs,0,.2,1,.4)));
             assertNotNull(bands.take(v,new Render(50,1280,prefs,0,.6,1,.8)));
-            assertNull(bands.take(v,new Render(50,1280,prefs,0,.6,1,.8)));
+            // A reversal can reuse the same immutable JPEG until the window expires.
+            assertNotNull(bands.take(v,new Render(50,1280,prefs,0,.6,1,.8)));
+            assertNull(bands.take(v,new Render(50,1440,prefs,0,.6,1,.8)));
             bands.drop("r");assertEquals(0,bands.diagnostics().optInt("kb"));
             assertEquals(0,bands.diagnostics().optInt("bands"));
             library.aheadMode=0;
@@ -561,6 +674,68 @@ public class Reader151Test {
         }
         return out;
     }
+    @Test public void removedBookBackupRoundTripAndIsolation()throws Exception{
+        ReaderSession session=new ReaderSession(db,"ns");
+        show(session,1,12,-1);
+        assertTrue(db.mark(db.last(book)));
+        db.editTime(book,"phone",LocalDate.now(),73);
+        db.change(book,"cover",vol.id);
+        db.change(book,"removed",true);
+        assertArrayEquals(new int[]{1,1},db.removedSummary());
+        assertFalse(db.backup(true,false).toString().contains(book));
+        JSONObject partial=db.backup(false,false);
+        assertFalse(partial.toString().contains(book));
+        JSONObject config=db.backup(true,true),progress=db.backup(false,true);
+        assertEquals(book,progress.getJSONArray("removedBooks").getString(0));
+        db.verifyFiles(config);db.verifyFiles(progress);
+        db.restore(config,true,false);db.restore(progress,false,false);
+        assertThrows(IllegalArgumentException.class,()->db.anyVolume(vol.id));
+        db.change(book,"removed",false);
+        db.change(book,"reset",true);
+        db.editTime(book,"phone",LocalDate.now(),5);
+        db.restore(config,true,true);
+        db.restore(progress,false,true);
+        db.restore(partial,false,true);
+        Library fresh=new Library(db.root,db.engine);
+        assertFalse(fresh.enabled(book));
+        fresh.change(book,"removed",false);
+        assertEquals(12,fresh.last(book).getInt("page"));
+        assertEquals(1,fresh.record(book).getJSONArray("marks").length());
+        assertEquals(73,fresh.time.summary(book,LocalDate.now()).total);
+        assertEquals(vol.id,fresh.record(book).getString("cover"));
+    }
+    @Test public void legacyMissingRelatedTargetIsSkippedWithoutRelaxingValidation()throws Exception{
+        db.change(book,"favorite",true);
+        JSONObject input=db.backup(true);
+        JSONObject links=obj("续作",Catalog.key("missing"));
+        input.getJSONObject("books").getJSONObject(book).put("related",links);
+        assertEquals(1,db.missingRelations(input));
+        assertEquals(1,db.restore(input,true,true));
+        assertEquals(0,db.record(book).getJSONObject("related").length());
+        links.put("续作","malformed");
+        assertThrows(IllegalArgumentException.class,()->db.restore(input,true,false));
+    }
+    @Test public void viewportOrderSurvivesLateRepliesAndDoesNotChangeProgress()throws Exception{
+        db.settings("ns","",obj("layout",4),false);
+        try(ReaderHub hub=new ReaderHub(db)){
+            String id=landed(hub,1).getString("id");
+            hub.request("local",obj("id",id,"op","plan","vol",vol.id,"seq",1,"page",50));
+            JSONObject hint=obj("seq",1,"first",50,"last",50,"top",.4,"bottom",.6,"edge",1280,"span",.75,"dir",1);
+            hub.request("local",obj("id",id,"op","display","seq",1,"order",1,"page",50,
+                    "viewport",hint,"viewportOrder",3));
+            long rev=db.revision(book);
+            assertEquals(3,hub.clients.get(id).lastViewportOrder);
+            hub.request("local",obj("id",id,"op","poll","poll",1,"visible",true,"scene","read",
+                    "viewport",hint,"viewportOrder",6));
+            assertEquals(6,hub.clients.get(id).lastViewportOrder);
+            hub.request("local",obj("id",id,"op","viewport","viewport",hint,"viewportOrder",4));
+            hub.request("local",obj("id",id,"op","viewport","viewport",obj("seq",2),"viewportOrder",50));
+            assertEquals(6,hub.clients.get(id).lastViewportOrder);
+            hub.request("local",obj("id",id,"op","viewport","viewport",hint,"viewportOrder",7));
+            assertEquals(7,hub.clients.get(id).lastViewportOrder);
+            assertEquals(rev,db.revision(book));
+        }
+    }
     @Test public void novelMetricsAreExportedWithoutContent()throws Exception{
         Diagnostics log=new Diagnostics(Files.createTempDirectory("pf-novel-log").toFile(),true,false);
         log.novel("phone","novelLayout",16,2,2);
@@ -591,10 +766,16 @@ public class Reader151Test {
         log.remote("secret",obj("event","secret","trace","secret"));
         log.remote("secret",obj("event","buffer","bytes",58,"trace","secret"));
         log.remote("secret",obj("event","frame","ms",120));
+        log.remote("secret",obj("event","cadence","peak",55,"url","secret","path","secret"));
+        log.remote("secret",obj("event","fullscreen","code",2,"result","secret"));
+        log.remote("secret",obj("event","raster","receive",36,"dispatch",3,"ttfb",27,"name","secret"));
         log.failure("coverError",new IOException("secret.jpg"));
         Map<String,String> all=archive(log,0,0);
         assertEquals(11,all.size());
         assertTrue(all.get("performance.jsonl").contains("scroll38"));
+        assertTrue(all.get("performance.jsonl").contains("cadence"));
+        assertTrue(all.get("performance.jsonl").contains("fullscreen"));
+        assertTrue(all.get("performance.jsonl").contains("\"receive\":36"));
         assertFalse(all.get("performance.jsonl").contains("frame"));
         assertTrue(all.get("summary.txt").contains("123 ms"));
         assertTrue(all.get("phone.jsonl").contains("oldEntry"));

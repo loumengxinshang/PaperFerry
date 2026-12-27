@@ -320,7 +320,7 @@ final class Library {
         for(int m=0;m<savedMarks.length();m++)currentMarks.put(resolved(savedMarks.optJSONObject(m)));
         JSONObject out=obj("id",b.id,"title",r.optString("name",b.title),"novel",b.novel,
                 "favorite",r.optBoolean("favorite"),"added",b.added,"last",resolved(last),"rev",r.optLong("rev"),
-                "finished",finished,"editions",versions,"picked",chosen,"cover",cover,
+                "finished",finished,"editions",versions,"picked",chosen,"editionChosen",r.has("edition"),"cover",cover,
                 "marks",currentMarks,"prefs",object(r,phone?"phone":"ns"));
         if(phone){
             put(out,"group",r.optString("group"));put(out,"related",object(r,"related"));
@@ -441,7 +441,7 @@ final class Library {
             JSONObject m=marks.optJSONObject(i);
             require(m!=null,"书签格式无效");
             subset(m,Arrays.asList("vol","stamp","encoding","chapter","offset","time"));
-            Volume v=anyVolume(m.optString("vol"));
+            Volume v=indexedVolume(m.optString("vol"));
             require(v.edition.book==b&&v.stamp.equals(m.optString("stamp"))&&m.optInt("chapter",-1)>=0&&
                 m.optInt("chapter")<Novel.MAX_CHAPTERS&&m.optInt("offset",-1)>=0&&m.optInt("offset")<64000000&&
                 m.optLong("time")>0&&(v.entry(1).ext.equals("epub")?"EPUB".equals(m.optString("encoding")):
@@ -687,34 +687,104 @@ final class Library {
     // Backup format deliberately omits all grants, document URIs and filenames.
     private static final List<String> PROGRESS=Arrays.asList("last","positions","marks","novelMarks","edition","rev");
     private static final List<String> CONFIG=Arrays.asList("name","group","favorite","related","cover","ns","phone");
-    synchronized JSONObject backup(boolean config){
+
+    synchronized int[] removedSummary(){
+        Set<String> timed=new HashSet<>();
+        for(ReadingTime.Row row:time.entries(""))timed.add(row.book);
+        int count=0,read=0;
+        for(String id:index.books.keySet()){
+            JSONObject r=record(id);
+            if(!r.optBoolean("removed"))continue;
+            count++;
+            if(r.has("last")||object(r,"positions").length()>0||array(r,"marks").length()>0||
+                    array(r,"novelMarks").length()>0||timed.contains(id))read++;
+        }
+        return new int[]{count,read};
+    }
+    private Volume indexedVolume(String id){
+        Volume v=index.volumes.get(id);
+        require(v!=null,"未找到原卷，请先重新授权原目录");
+        return v;
+    }
+    synchronized JSONObject backup(boolean config){return backup(config,false);}
+    synchronized JSONObject backup(boolean config,boolean includeRemoved){
         JSONObject books=obj(),all=object(data,"books");
+        Set<String> hidden=new LinkedHashSet<>();
+        for(String id:keys(all))if(object(all,id).optBoolean("removed"))hidden.add(id);
+        JSONArray removed=new JSONArray();
         for(String id:keys(all)){
             JSONObject item=obj(),r=object(all,id);
-            if(!enabled(id))continue;
-            for(String key:config?CONFIG:PROGRESS)if(r.has(key))put(item,key,r.opt(key));
+            if(!index.books.containsKey(id)||!includeRemoved&&hidden.contains(id))continue;
+            if(hidden.contains(id))removed.put(id);
+            for(String key:config?CONFIG:PROGRESS)if(r.has(key)){
+                if(key.equals("related")){
+                    JSONObject links=copy(object(r,key));
+                    for(String kind:keys(links)){
+                        String target=links.optString(kind);
+                        if(!index.books.containsKey(target)||!includeRemoved&&hidden.contains(target))links.remove(kind);
+                    }
+                    if(links.length()>0)put(item,key,links);
+                }else put(item,key,r.opt(key));
+            }
             if(item.length()>0)put(books,id,item);
         }
         JSONObject out=obj("format","NS2-Reader/1","kind",config?"config":"progress","books",books);
+        if(removed.length()>0)put(out,"removedBooks",removed);
         if(config){
             if(object(data,"ns").optInt("zoomOrder",-1)==0)put(out,"zoomOrderVersion",1);
             for(String target:Arrays.asList("phone","ns","novel-phone","novel-ns")){
                 if(!target.startsWith("novel-")||data.has(target))put(out,target,object(data,target));
             }
         }else{
-            if(data.has("readingTime")||time.dirty)put(out,"readingTime",time.export());
+            if(data.has("readingTime")||time.dirty){
+                JSONArray rows=time.export();
+                if(!includeRemoved&&!hidden.isEmpty()){
+                    JSONArray kept=new JSONArray();
+                    for(int i=0;i<rows.length();i++){
+                        JSONObject row=rows.optJSONObject(i);
+                        if(!hidden.contains(row.optString("book")))kept.put(row);
+                    }
+                    rows=kept;put(out,"partialTime",true);
+                }
+                put(out,"readingTime",rows);
+            }
             for(String id:keys(books))if(object(books,id).has("novelMarks")){
                 put(out,"novelMarkVersion",1);break;
             }
         }
         return copy(out);
     }
+    // Old exports can contain a relation to a book omitted by the exporter.
+    // Keep format and ownership validation strict. Skip only a missing target.
+    synchronized int missingRelations(JSONObject input){
+        int n=0;
+        JSONObject books=object(input,"books");
+        for(String id:keys(books)){
+            JSONObject links=object(object(books,id),"related");
+            for(String kind:keys(links))if(!index.books.containsKey(links.optString(kind)))n++;
+        }
+        return n;
+    }
+    private ReadingTime restoredTime(JSONObject input){
+        if(!input.has("readingTime"))return null;
+        ReadingTime imported=ReadingTime.parse(input.optJSONArray("readingTime"));
+        if(!input.optBoolean("partialTime"))return imported;
+        JSONArray merged=imported.export();
+        Set<String> covered=new HashSet<>(keys(object(input,"books")));
+        for(int i=0;i<merged.length();i++)covered.add(merged.optJSONObject(i).optString("book"));
+        JSONArray local=time.export();
+        for(int i=0;i<local.length();i++){
+            JSONObject row=local.optJSONObject(i);
+            if(!covered.contains(row.optString("book")))merged.put(row);
+        }
+        return ReadingTime.parse(merged);
+    }
     private static void subset(JSONObject j,List<String> allowed){
         require(allowed.containsAll(keys(j)),"备份包含未知字段");
     }
     private void validatePoint(String book,JSONObject p,boolean mark){
         require(p!=null,"缺少位置");
-        Volume v=anyVolume(p.optString("vol"));
+        Volume v=indexedVolume(p.optString("vol"));
         require(v.available()&&v.edition.book.id.equals(book)&&v.edition.id.equals(p.optString("edition")),"来源失效或卷册不匹配");
         int page=p.optInt("page");double y=p.optDouble("y",-1);
         require(p.opt("page") instanceof Number&&p.optDouble("page")==page&&p.opt("y") instanceof Number&&
@@ -758,7 +828,7 @@ final class Library {
                 required.putIfAbsent(pin.optString("vol"),1);
             }
             for(Map.Entry<String,Integer> target:required.entrySet()){
-                Volume v=anyVolume(target.getKey());
+                Volume v=indexedVolume(target.getKey());
                 if(v.edition.book.novel){
                     JSONObject point=positions.optJSONObject(v.id);
                     if(point!=null)novels.verify(v,point);
@@ -775,10 +845,19 @@ final class Library {
     synchronized int restore(JSONObject input,boolean config,boolean apply)throws IOException{
         require("NS2-Reader/1".equals(input.optString("format"))&&
                 (config?"config":"progress").equals(input.optString("kind"))&&input.optJSONObject("books")!=null,"备份类型或格式不匹配");
-        subset(input,config?Arrays.asList("format","kind","books","ns","phone","app","mapping","novel-phone","novel-ns","zoomOrderVersion"):Arrays.asList("format","kind","books","readingTime","novelMarkVersion"));
-        ReadingTime restored=!config&&input.has("readingTime")?ReadingTime.parse(input.optJSONArray("readingTime")):null;
+        subset(input,config?Arrays.asList("format","kind","books","ns","phone","app","mapping","novel-phone","novel-ns","zoomOrderVersion","removedBooks"):Arrays.asList("format","kind","books","readingTime","novelMarkVersion","removedBooks","partialTime"));
+        require(!input.has("partialTime")||Boolean.TRUE.equals(input.opt("partialTime"))&&input.has("readingTime"),"时间备份范围无效");
         input=realign(input,index,true);
+        ReadingTime restored=config?null:restoredTime(input);
         JSONObject next=copy(data),all=ensure(next,"books"),books=object(input,"books");
+        require(!input.has("removedBooks")||input.optJSONArray("removedBooks")!=null,"移出清单格式无效");
+        JSONArray removed=array(input,"removedBooks");
+        Set<String> seen=new HashSet<>();
+        for(int i=0;i<removed.length();i++){
+            String id=removed.optString(i);
+            require(index.books.containsKey(id)&&seen.add(id),"移出清单有作品尚未关联或重复，请核对原目录");
+            put(ensure(all,id),"removed",true);
+        }
         if(config)for(String target:new String[]{"ns","phone"}){
             require(input.optJSONObject(target)!=null,"缺少配置");
             JSONObject settings=copy(object(input,target));
@@ -794,7 +873,7 @@ final class Library {
         List<String> ids=keys(books);
         ids.sort(Comparator.comparingLong(id->object(object(books,id),"last").optLong("rev")));
         for(String id:ids){
-            require(enabled(id)&&books.optJSONObject(id)!=null,"有书籍未关联，请先重新授权原目录");
+            require(index.books.containsKey(id)&&books.optJSONObject(id)!=null,"有书籍未关联，请先重新授权原目录");
             Book b=index.books.get(id);
             JSONObject in=object(books,id),out=ensure(all,id);
             subset(in,config?CONFIG:PROGRESS);
@@ -803,9 +882,17 @@ final class Library {
                 for(String field:Arrays.asList("name","group","cover"))require(!in.has(field)||in.opt(field) instanceof String,"配置文本无效");
                 text(in.optString("name"),160);text(in.optString("group"),60);
                 require(!in.has("favorite")||in.opt("favorite") instanceof Boolean,"收藏格式错误");
-                if(in.has("cover"))require(volume(in.optString("cover")).edition.book==b,"封面卷册错误");
-                for(String key:keys(object(in,"related")))require(key.matches("前传|续作|外传")
-                        &&enabled(object(in,"related").optString(key)),"作品关联无效");
+                if(in.has("cover"))require(!b.novel&&indexedVolume(in.optString("cover")).edition.book==b,"封面卷册错误");
+                if(in.has("related")){
+                    in=copy(in);
+                    JSONObject links=object(in,"related");
+                    for(String key:keys(links)){
+                        String target=links.optString(key);
+                        require(key.matches("前传|续作|外传")&&links.opt(key) instanceof String&&
+                                target.matches("[0-9a-f]{32}")&&!target.equals(id),"作品关联无效");
+                        if(!index.books.containsKey(target))links.remove(key);
+                    }
+                }
                 for(String key:new String[]{"phone","ns"})if(in.has(key)){
                     require(in.optJSONObject(key)!=null,"偏好格式无效");validate(object(in,key),key.equals("phone"),true);
                 }

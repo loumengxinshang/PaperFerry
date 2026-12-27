@@ -28,12 +28,13 @@ function reply(n,json){
     var cb=callbacks[n];delete callbacks[n];
     if(cb)cb(JSON.parse(json));
 }
-function make(volume,begin,receipt){
+function make(volume,begin,receipt,reentry){
     var state=current={vol:volume},epoch=0,token='',info,part,rev=0,offset=0,shown=false,paused=false;
     var prefs,styleFailed=false,turning=false,saveBusy=false,queued=null,unsent=null,other=null,ignored=-1,closing=false;
     var direction=1,pre={},inflight=null,prefetch=true,renderId=0,panel='',selected=0,last=Date.now(),lastAxis=0;
     var timer,noticeTimer,scrollTimer,sizeTimer,resize,touch=null,suppressTap=0;
     var scroll=false,columns=1,gap=0,stride=0,width=0,page=0,pages=1,pictures=[];
+    var progressReceipt=null;
     var ns=!!S,root=el('section',d.body);root.id='pn';root.className=ns?'pn-console':'pn-mobile';
     root.setAttribute('aria-label','小说阅读器');
     var paper=el('div',root,'pn-paper'),title=el('div',paper,'pn-running','正在打开…');
@@ -48,7 +49,7 @@ function make(volume,begin,receipt){
     layer.hidden=note.hidden=bars.hidden=true;
     var keyConfig=S&&S.keyConfig&&S.keyConfig(),padPlus,padMinus;
     var protectJump=false,historyPoint=null,styleTimer=0,styleBusy=false,styleDirty=false,layoutFrame=false;
-    var fullPending=false,pressedAt=0,dragging=false,nav=null,axisAt=0;
+    var pressedAt=0,dragging=false,nav=null,axisAt=0;
     var directory=null,collapsed={},descending=false,route=0,markBusy=false,menuMemory={},jumpTimer=0;
     var path={
         quick:'M3 6h4m4 0h10M3 12h10m4 0h4M3 18h3m4 0h11M7 4h4v4H7zM13 10h4v4h-4zM6 16h4v4H6z',
@@ -59,7 +60,7 @@ function make(volume,begin,receipt){
         bookmarks:'M4 5h11v16l-5.5-4L4 21ZM9 2h10v14',
         light:'M17 12a5 5 0 1 1-10 0 5 5 0 1 1 10 0ZM12 1v2m0 18v2M1 12h2m18 0h2M4 4l1.5 1.5m13 13L20 20M4 20l1.5-1.5m13-13L20 4',
         type:'M2 19 8 4l6 15M4.4 14h7.2M16 11q6-3 6 2v6m0-5q-7-1-6 3.5.8 3.4 6-.5',
-        full:'M3 9V3h6M15 3h6v6M3 15v6h6m6 0h6v-6',left:'M14 6l-6 6 6 6',right:'M9 6l6 6-6 6',
+        left:'M14 6l-6 6 6 6',right:'M9 6l6 6-6 6',
         check:'M4 12l5 5L20 6',up:'M5 15l7-7 7 7',down:'M5 9l7 7 7-7'
     };
     function icon(p,k){
@@ -76,8 +77,7 @@ function make(volume,begin,receipt){
     var name=el('div',head,'pn-name');
     if(ns)tool(head,'quick','快捷设置',function(){options('quick');});
     var flag=tool(head,'mark','添加书签',toggleMark);
-    if(ns)tool(head,'full','网页全屏',toggleFull);
-    else if(native.push)tool(head,'send','推送至 NS2',push);
+    if(!ns&&native&&native.push)tool(head,'send','推送至 NS2',push);
     tool(head,'more','更多设置',function(){options('more');});
     var short=el('div',foot,'pn-short'),trail=btn(short,'返回原位置',undo,'pn-undo');
     var counter=el('span',short),prev=btn(short,'上一章',function(){chapter(-1);});
@@ -99,7 +99,7 @@ function make(volume,begin,receipt){
         }
         S.novel=true;S.dropCovers();S.$('shell').hidden=true;
         // Preserve transient user activation from the book click.
-        if(S.prefs.fullscreen!==0)requestFull(true,true);
+        if(S.preferences)S.preferences.enterReading(reentry);
     }
     function defaults(){
         return {size:32,line:16,leading:155,spacing:0,margin:ns?4:5,columns:2,theme:0,
@@ -194,22 +194,6 @@ function make(volume,begin,receipt){
         if(!battery.hidden){battery.textContent=value+'%';battery.style.setProperty('--level',value+'%');}
     }
     function isNight(){return prefs.theme===3||prefs.theme===4;}
-    function requestFull(on,automatic){
-        if(!ns||!w.ReaderScreen||fullPending||w.ReaderScreen.active()===on)return;
-        fullPending=true;
-        w.ReaderScreen.attempt(function(v){
-            fullPending=false;
-            if(!active())return;
-            var onScreen=v.after.active;
-            if(!automatic)notify(onScreen?'已进入网页全屏':on?'浏览器未允许全屏，已使用最大可用区域':'已退出网页全屏');
-            if(resize)resize();
-        });
-    }
-    function toggleFull(){
-        if(!ns)return;
-        var now=w.ReaderScreen&&w.ReaderScreen.active();
-        requestFull(!now,false);
-    }
     function push(){
         if(!native||!native.push)return;
         if(unsent||other||saveBusy||queued){notify('请等待进度确认后再推送');return;}
@@ -276,6 +260,7 @@ function make(volume,begin,receipt){
         if(!active())return;
         stopAuto();cancelInput(true);clearTimeout(layoutDelay);clearTimeout(lightTimer);clearTimeout(slipTimer);
         epoch++;finishTurn();trim();current=null;
+        if(ns){S.novelReceipt=null;S.placeNotice();}
         clearInterval(timer);clearTimeout(sizeTimer);clearTimeout(noticeTimer);clearTimeout(scrollTimer);
         w.removeEventListener('resize',resize);
         d.removeEventListener('visibilitychange',visibility);
@@ -287,6 +272,7 @@ function make(volume,begin,receipt){
         if(w.visualViewport)w.visualViewport.removeEventListener('resize',resize);
         if(S){
             S.novel=false;
+            if(S.preferences)S.preferences.leaveReading();
             if(S.control)S.control.stop();
             if(keyConfig){
                 delete keyConfig.novelSpeed;delete keyConfig.novelRate;delete keyConfig.novelMenu;
@@ -338,6 +324,7 @@ function make(volume,begin,receipt){
         call('open',input,function(r){
             trim();part=null;loadingImage=false;token=r.token;info=r;rev=r.rev;other=null;ignored=-1;
             queued=unsent=null;saveBusy=closing=false;prefetch=r.prefetch;
+            if(ns)progressReceipt=S.novelReceipt=S.newReceipt(volume);
             prefs=defaults();r.marks=r.marks||[];
             Object.keys(r.prefs).forEach(function(k){prefs[k]=r.prefs[k];});
             if(r.prefs.turnAxis===undefined)prefs.turnAxis=prefs.speed;
@@ -380,12 +367,18 @@ function make(volume,begin,receipt){
             if(styleFailed&&!styleBusy&&!closing&&panel!=='exit'){
                 styleDirty=true;flushStyle();
             }
-            if(unsent&&!saveBusy&&!other&&visibleState()&&base===rev&&r.rev===rev)send(unsent);
+            if(unsent&&!saveBusy&&!other&&(visibleState()||ns&&S.closingSoon&&!paused&&!turning&&S.online)&&base===rev){
+                // The previous response may have been lost after the phone
+                // committed our own save. Never adopt another writer's revision.
+                if(r.mine&&r.rev>rev&&r.last&&r.last.vol===volume)rev=r.rev;
+                if(r.rev===rev)send(unsent);
+            }
             if(prefetch!==r.prefetch){
                 prefetch=r.prefetch;
                 if(prefetch)warm();else if(inflight&&inflight.demand){dropStage();pre={};}else trim();
             }
             if(base!==rev||r.rev<=rev||r.rev===ignored||saveBusy||r.mine||!r.last||!r.last.vol)return;
+            if(progressReceipt){progressReceipt.failed=false;progressReceipt.pending=false;}
             other=r;if(!panel&&visibleState())conflict();
         },function(){stopAuto();cancelInput(false);if(!paused&&!d.hidden)notify('连接中断，位置待同步');});
     }
@@ -406,7 +399,9 @@ function make(volume,begin,receipt){
         if(!active()||!point||!info)return;
         if(saveBusy){if(queued&&queued.jump)point.jump=true;queued=point;return;}
         saveBusy=true;unsent=null;point.base=rev;
+        var ack=progressReceipt,attempt=ack&&ack.start();
         call('save',point,function(r){
+            if(ack)ack.end(attempt,r,!!queued);
             saveBusy=false;
             if(r.conflict){
                 metric('novelSaveError',0,0,1);
@@ -421,9 +416,10 @@ function make(volume,begin,receipt){
             if(queued){var q=queued;queued=null;send(q);}
             else if(closing)exit();
         },function(msg){
+            if(ack)ack.end(attempt,null,false);
             stopAuto();metric('novelSaveError',0,0,2);
             finishReceipt(false);saveBusy=false;unsent=queued||point;queued=null;
-            if(closing){closing=false;exit();}else notify(msg+' · 进度待同步');
+            if(closing){closing=false;exit();}else if(!ns||!S.closingSoon)notify(msg+' · 进度待同步');
         });
     }
     function atEnd(){
@@ -842,6 +838,7 @@ function make(volume,begin,receipt){
         root.classList.toggle('pn-narrow',wide<=480);
         root.classList.toggle('pn-small',wide<=380);
         root.classList.toggle('pn-low',high<=500);
+        if(ns)S.placeNotice();
     }
     function localPoint(t){
         if(!angle)return t;
@@ -1302,6 +1299,7 @@ function make(volume,begin,receipt){
     sheet.addEventListener('touchend',releaseSheet);
     sheet.addEventListener('touchcancel',releaseSheet);
     function closePanel(){
+        if(ns)S.placeNotice();
         pan=null;rememberMenu();
         route++;clearTimeout(jumpTimer);jumpTimer=0;directory=null;dragging=false;nav=null;
         panel='';bars.hidden=layer.hidden=true;clear(sheet);selected=0;nativeOptions();
@@ -1317,6 +1315,7 @@ function make(volume,begin,receipt){
     }
     function dialog(k,label){
         stopAuto();cancelInput(false);rememberMenu();discardDrag();flushScroll();route++;clearTimeout(jumpTimer);jumpTimer=0;directory=null;dragging=false;nav=null;
+        if(ns)S.placeNotice();
         panel=k;bars.hidden=true;selected=menuMemory[k]||0;clear(sheet);
         sheet.className='pn-sheet pn-'+k;layer.hidden=false;layer.setAttribute('data-mode',k);nativeOptions();
         var row=el('div',sheet,'pn-caption');
@@ -1933,7 +1932,6 @@ function make(volume,begin,receipt){
         }else if(k==='display'){
             rotateChoice();
             if(ns){
-                link(w.ReaderScreen&&w.ReaderScreen.active()?'退出网页全屏':'进入网页全屏',function(){toggleFull();closePanel();});
                 range('inset','底部安全区域',0,96,4,function(n){return n+' px';});
             }else{
                 toggle('immersive','沉浸式全屏');toggle('awake','阅读时屏幕常亮');
@@ -2231,6 +2229,12 @@ function make(volume,begin,receipt){
     };
     state.back=back;
     state.discard=release;
+    state.checkpoint=function(){
+        if(!active()||!shown||!part||closing||turning||other||paused||d.hidden)return;
+        flushScroll();
+        if(styleDirty&&!styleBusy)flushStyle();
+        if(unsent&&!saveBusy&&!queued&&visibleState())heartbeat();
+    };
     state.reconnect=function(){
         var recovery=info?{rev:rev,stamp:info.stamp,encoding:info.encoding,
             style:(styleDirty||styleBusy||styleFailed)?clone(prefs):null}:null;
@@ -2268,7 +2272,7 @@ function make(volume,begin,receipt){
     launch(begin);
 }
 w.PaperNovel={
-    open:function(vol,begin,receipt){if(current)current.discard();make(vol,begin,receipt);},
+    open:function(vol,begin,receipt,reentry){if(current)current.discard();make(vol,begin,receipt,reentry);},
     reply:reply,
     key:function(a,h,l){if(current)return current.key(a,h,l);},
     releaseKey:function(name){if(current)current.releaseKey(name);},
@@ -2276,6 +2280,7 @@ w.PaperNovel={
     axis:function(x,y,t){if(current)current.axis(x,y,t);},
     back:function(){if(!current)return false;current.back();return true;},
     discard:function(){if(current)current.discard();},
+    checkpoint:function(){if(current)current.checkpoint();},
     reconnect:function(){if(current)current.reconnect();},
     pause:function(){if(current)current.pause(true);},
     resume:function(){if(current)current.pause(false);}

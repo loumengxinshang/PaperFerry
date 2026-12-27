@@ -6,9 +6,11 @@
 
 **手机装书，Switch 2 接着读。**
 
-[**下载 Android 版 v2.1.0**](https://github.com/loumengxinshang/PaperFerry/releases/download/v2.1.0/PaperFerry-v2.1.0.apk)　·　[使用指南](docs/使用指南.md)　·　[更新记录](CHANGELOG.md)　·　[English](README.en.md)
+[**下载 Android 版 v2.2.0**](https://github.com/loumengxinshang/PaperFerry/releases/download/v2.2.0/PaperFerry-v2.2.0.apk)　·　[使用指南](docs/使用指南.md)　·　[更新记录](CHANGELOG.md)　·　[English](README.en.md)
 
 </div>
+
+**2.2.0 更新**　优化漫画和 PDF 上下连读。用手柄在书架选中作品后，按 R 打开、L 返回分类栏。重连时如果没有自动全屏，轻点画面即可重试。[查看本次更新](CHANGELOG.md)
 
 用安卓手机管理自己的**漫画和小说**，在手机上读，或通过个人热点换到 Nintendo Switch 2（NS2）接着读。只需在手机上安装纸渡。主机无需改机，日常阅读无需电脑或外网。
 

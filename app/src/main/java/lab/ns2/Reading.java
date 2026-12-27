@@ -54,6 +54,7 @@ final class Reading {
         put(DEFAULTS,"panSpeed",1);put(DEFAULTS,"scrollSpeed",1);
         choice("resume","重新进入时继续阅读","开启 关闭");
         choice("windowNotice","窗口时间提醒","关闭 提前1分钟 提前2分钟 提前3分钟");
+        put(DEFAULTS,"windowNotice",2);
         choice("shoulders","翻页肩键","沿用原键位 ZL/ZR L/R");
         put(DEFAULTS,"shoulders",1);
         choice("zoomOrder","缩放肩键顺序","左放大·右缩小 左缩小·右放大");

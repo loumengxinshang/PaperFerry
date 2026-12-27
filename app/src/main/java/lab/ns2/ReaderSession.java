@@ -62,7 +62,12 @@ final class ReaderSession {
             else if(ratios[n]>0)a.put(n,ratios[n]);
         }
     }
+    private final Object sizeLock=new Object();
     JSONObject dimensions(JSONObject req)throws Exception{
+        // Coalesce overlapping metadata reads without blocking progress writes.
+        synchronized(sizeLock){return readDimensions(req);}
+    }
+    private JSONObject readDimensions(JSONObject req)throws Exception{
         Volume v=library.volume(req.optString("vol"));
         long seq=req.optLong("seq");
         int page=req.optInt("page"),count=req.optInt("total");
@@ -75,6 +80,13 @@ final class ReaderSession {
         }
         int lo=Math.max(1,page-4),hi=Math.min(count,page+4);
         JSONArray data=new JSONArray();
+        synchronized(this){
+            if(!closed&&sizeStamp.equals(v.stamp)&&sizeVolume.equals(v.id)&&ratios.length==count){
+                for(int n=lo;n<=hi&&ratios[n-1]>0;n++)data.put(ratios[n-1]);
+                if(data.length()==hi-lo+1)return obj("start",lo,"sizes",data);
+                data=new JSONArray();
+            }
+        }
         try(Document doc=library.engine.open(v)){
             require(doc.count()==count,"页数已变化，请刷新");
             for(int p=lo;p<=hi;p++){

@@ -21,40 +21,100 @@ var info={layout:['横屏时尝试并排，已拼好的跨页图保持完整。'
     repeat:'按下立即翻一页，按住后按所选节奏继续翻。',delay:'时间越长，越晚开始连续翻页。',interval:'间隔越长，翻得越慢。加速模式使用此起始间隔。',
     quality:'高清需要更多传输时间。自定义可调整最长边和压缩质量。',minimap:'移动或缩放时短暂显示当前视野的位置。',
     inertia:'只影响手指松开后的滑行，不改变按住时的移动距离。',panSpeed:'放大或临时放大后，用任一摇杆平移画面。',scrollSpeed:'横屏单页、连读和条漫的连续移动速度。',fullscreen:'打开会申请网页全屏。系统底栏是否收起需目视确认。',
-    inset:'仅当底栏遮挡了画面才增加留白。',windowNotice:'从打开书架起按约 20 分钟估算。每个窗口只提醒一次，系统可能提前或推迟关闭。',resume:'重新连接后，能识别上次的已保存位置时直接回到原页。主动回书架后不再自动打开。'};
+    inset:'仅当底栏遮挡了画面才增加留白。',windowNotice:'从打开书架网页起按 19 分 40 秒估算，预留约 20 秒。最后 30 秒显示倒计时。',resume:'重新连接后，能识别上次的已保存位置时直接回到原页。主动回书架后不再自动打开。'};
 var state,defs={},list=[],cats=[],rows,nav,tip,preview,capture,raw,lastScreen='',owned=false,requested=false;
-var attempted=false,manualExit=false,screenTimer,activeBefore=ReaderScreen.active();
-var offer=btn(S.$('readerSpace'),'点按进入全屏',function(){full(false,true,true);},'screenOffer');
-offer.hidden=true;
+var attempted=false,manualExit=false,retryGesture=false,readingEpoch=0,activeBefore=ReaderScreen.active();
+var resumed=false,tapHint=null,tapStart=null;
+function hideTap(){
+    if(tapHint&&tapHint.parentNode)tapHint.parentNode.removeChild(tapHint);
+    tapHint=null;tapStart=null;
+}
+function showTap(){
+    var host=S.novel?S.$('pn'):S.reading?S.$('readerSpace'):null;
+    if(!resumed||!retryGesture||!host||!S.online||S.blocked||S.rebinding||S.modal||S.panel||
+        !S.prefs.fullscreen||manualExit||ReaderScreen.active()||D.hidden){hideTap();return;}
+    if(tapHint&&tapHint.parentNode===host)return;
+    hideTap();
+    tapHint=el('div',host,'','点击任意位置全屏');
+    tapHint.id='pfResumeTap';tapHint.setAttribute('role','status');
+}
 function display(){
+    showTap();
     D.body.classList.toggle('hidePointer',S.reading&&!S.panel&&!S.modal);
     if(!S.working&&!S.prefs.fullscreen&&owned&&ReaderScreen.active()&&!requested)full(false,false);
-    if(!S.reading||S.panel||S.modal||!S.prefs.fullscreen||ReaderScreen.active())offer.hidden=true;
 }
-function leaveReading(){attempted=manualExit=false;offer.hidden=true;clearTimeout(screenTimer);}
-function enterReading(){
+function leaveReading(){
+    readingEpoch++;attempted=manualExit=retryGesture=resumed=false;hideTap();
+}
+function reconnected(){
+    if(!(S.reading||S.novel)||!S.prefs.fullscreen||manualExit||ReaderScreen.active())return;
+    resumed=true;
+    if(retryGesture||requested){showTap();return;}
+    attempted=false;enterReading(true);
+}
+function enterReading(reentry){
+    if(reentry)resumed=true;
     if(!S.prefs.fullscreen||attempted||manualExit||ReaderScreen.active()||requested)return;
     attempted=true;full(false,true,true,true);
 }
 function stateChanged(){
     if(activeBefore&&!ReaderScreen.active()){
-        manualExit=true;offer.hidden=true;owned=false;
+        manualExit=true;retryGesture=false;owned=false;
+        S.report('fullscreen',{code:4});
     }
-    activeBefore=ReaderScreen.active();display();
+    activeBefore=ReaderScreen.active();
+    if(activeBefore)retryGesture=false;
+    display();
 }
 S.listen(D,'fullscreenchange',stateChanged);S.listen(D,'webkitfullscreenchange',stateChanged);
-function full(plain,on,fromSwitch,automatic){
+// A single tap anywhere can activate fullscreen after a portal return.
+D.addEventListener('touchstart',function(e){
+    tapStart=tapHint&&e.touches.length===1?e.touches[0]:null;
+},{capture:true,passive:true});
+D.addEventListener('touchmove',function(e){
+    if(!tapStart)return;
+    var p=e.touches[0];
+    if(e.touches.length!==1||Math.abs(p.clientX-tapStart.clientX)>12||
+        Math.abs(p.clientY-tapStart.clientY)>12)tapStart=null;
+},{capture:true,passive:true});
+S.listen(D,'touchcancel',function(){tapStart=null;});
+S.listen(D,'visibilitychange',showTap);
+function gesture(e){
+    if(!retryGesture||!e.isTrusted||requested||manualExit||ReaderScreen.active()||
+        !(S.reading||S.novel)||!S.prefs.fullscreen||S.panel||S.modal||D.hidden||S.busy)return;
+    if(e.type==='keydown'&&(e.repeat||!/^Arrow(Up|Down|Left|Right)$/.test(e.key)))return;
+    // Only a prompted tap is reserved. A swipe, arrow or ordinary book
+    // opening keeps its original action. Keep the call in the trusted event.
+    if(tapHint&&e.type!=='keydown'){
+        var touch=e.type==='touchend',p=touch&&e.changedTouches[0];
+        var single=touch&&tapStart&&!e.touches.length&&p&&p.identifier===tapStart.identifier&&
+            Math.abs(p.clientX-tapStart.clientX)<=12&&Math.abs(p.clientY-tapStart.clientY)<=12;
+        if(!touch||single){
+            if(e.cancelable)e.preventDefault();
+            if(touch&&S.reading&&S.endGestures)S.endGestures();
+            if(!touch)e.stopImmediatePropagation();
+        }
+    }
+    retryGesture=false;hideTap();full(false,true,true,true,true);
+}
+['touchend','click','keydown'].forEach(function(name){D.addEventListener(name,gesture,{capture:true,passive:false});});
+function full(plain,on,fromSwitch,automatic,retry){
     if(requested||ReaderScreen.active()===on)return;
-    requested=true;offer.hidden=true;
+    var epoch=readingEpoch;
+    requested=true;retryGesture=false;hideTap();
     ReaderScreen.attempt(function(v){
         requested=false;owned=on&&v.after.active&&!!fromSwitch;
         activeBefore=v.after.active;
         lastScreen=v.result+' · '+v.before.inner.join('×')+' → '+v.after.inner.join('×');
+        S.report('fullscreen',{code:v.after.active?1:!on?4:v.method==='未提供'?3:2,
+            count:retry?2:1,width:v.after.inner[0],height:v.after.inner[1]});
+        if(epoch!==readingEpoch){
+            if(S.reading||S.novel)enterReading();
+            return;
+        }
         if(automatic){
-            if(on&&!v.after.active&&!manualExit&&v.method!=='未提供'&&S.prefs.fullscreen&&(S.reading||S.busy)){
-                offer.hidden=!!S.panel||!!S.modal;
-                clearTimeout(screenTimer);screenTimer=setTimeout(function(){offer.hidden=true;},4200);
-            }
+            retryGesture=!!(!retry&&on&&!v.after.active&&!manualExit&&v.method!=='未提供'&&S.prefs.fullscreen);
+            showTap();
         }else if(!R.issue)S.toast(v.after.active?'网页已全屏，系统底栏请目视确认':on?'未进入全屏 · '+v.result:'已退出网页全屏',2900);
         if(S.panel==='settings'&&!S.working&&!preview&&!capture&&!raw)draw(rows.scrollTop);
     },plain);
@@ -87,7 +147,7 @@ function hint(k,v){
     if(k==='shoulders')return mapping(v)+(!S.prefs.zoomHold?'。漫画调整倍率，小说调整字号。':values().hold===4?'。临时放大已关闭。':'。按住任意缩放键临时放大。');
     if(k==='crop'&&values().layout===4)return '连读时只用当前可见内容估算左右白边。四边精调请选择手动。';
     if(k==='hold')return v===4?'仅保留普通缩放。':lens();
-    if(k==='fullscreen')return info[k]+' '+(ReaderScreen.active()?'网页全屏中':(v?'需点按进入全屏':'网页未全屏'));
+    if(k==='fullscreen')return info[k]+' '+(ReaderScreen.active()?'网页全屏中':(v?'阅读时自动申请':'网页未全屏'));
     return Array.isArray(h)?h[v]:h||'确认后保存，返回可取消选择。';
 }
 function focused(){
@@ -132,7 +192,7 @@ function apply(k,v,global){
     if(S.working)return;
     var book=global?'':scope(),old=R.current&&R.current.prefs;
     var previous=book?S.byId(book).prefs[k]:S.prefs[k];
-    if(k==='fullscreen'){manualExit=!v;attempted=!!v;full(false,!!v,true);}
+    if(k==='fullscreen'){retryGesture=false;manualExit=!v;attempted=!!v;full(false,!!v,true);}
     S.working=true;
     function finish(ok){
         S.working=false;display();
@@ -203,7 +263,6 @@ function option(k){
                 },k+'-'+n,n===v);
                 if(k==='paper')S.swatch(choice.firstChild,n);
             });
-            if(k==='fullscreen')row(ReaderScreen.active()?'退出网页全屏':'点按进入全屏','›','仅改变本次窗口。',function(){full(false,!ReaderScreen.active(),S.prefs.fullscreen);S.closePanel();},'request');
             if(independent)row('跟随默认设置',value(k,S.prefs[k]),'仅恢复这一项。',function(){apply(k,null);},'inherit');
         },items.indexOf(v));
     },k);
@@ -264,21 +323,8 @@ function keys(edit){
 }
 function tools(){
     enter('更多排查工具',function(){
-        row('触摸诊断',S.touchReport.enabled()?'本次已开':'关闭','仅本次显示，退出阅读清除。运行指标由手机日志设置控制。',function(){
-            S.touchReport.enable(!S.touchReport.enabled());draw();
-        },'touchReport');
-        row('连读性能诊断',S.diagnose?'本次已开':'关闭','开启后在阅读中采样，回到这里查看。离开网页后清除。',function(){
-            S.diagnose=!S.diagnose;S.performance=S.lastReadingPerf=S.lastRaster=null;draw(rows.scrollTop);
-        },'performance');
-        if(S.diagnose){
-            var perf=S.lastReadingPerf||S.performance,raster=S.lastRaster;
-            el('div',rows,'guide',perf?'手机服务命中 '+perf.hits+' / '+perf.requests+' · 采样时已备 '+perf.bands+' 带 · '+perf.kb+' KB · 最近渲染 '+perf.render+' ms':'等待手机数据');
-            if(raster)el('div',rows,'guide','最近图片加载 '+raster.load+' ms · 解码等待 '+raster.decode+' ms · 可见图带 '+(R.strip?R.strip.tiles.length:0));
-        }
         row('按键检测与原始记录','查看','仅显示本次输入。',inspectPad);
         row('全屏记录',ReaderScreen.active()?'网页全屏中':'未全屏',lastScreen||'尚未申请。系统栏需目视确认。',function(){S.toast(lastScreen||info.fullscreen,3500);});
-        row('普通网页全屏',ReaderScreen.active()?'退出':'尝试','不请求收起导航界面。',function(){full(true,!ReaderScreen.active());});
-        // Optional diagnostics are injected only by a separate build.
     });
 }
 function cacheOptions(){
@@ -286,7 +332,7 @@ function cacheOptions(){
     var scan=S.cacheReport(false);
     var summary=el('div',rows,'cacheSummary');
     var status=el('div',summary,'cacheStatus');
-    el('b',status,'',scan.idle?'可清理 '+scan.idle+' 项':'没有闲置资源');
+    el('b',status,'','当前资源 · '+(scan.idle?'可清理 '+scan.idle+' 项':'没有闲置资源'));
     el('div',status,'',state.cacheMessage||(R.strip?'正在加载 '+scan.pending+' 项 · 已含在途预算':'书架封面离屏后自动释放'));
     var total=el('div',summary,'cacheTotal');
     el('strong',total,'',String(scan.active));el('span',total,'','项使用中');
@@ -296,13 +342,31 @@ function cacheOptions(){
     el('span',sizes,'','预读 '+mb(scan.buffer.bytes)+' / '+mb(scan.budget)+' MiB');
     var bar=el('div',rows,'bufferLevel');
     el('div',bar,'').style.width=Math.min(100,scan.buffer.bytes*100/scan.budget)+'%';
-    if(R.strip){
-        var perf=R.strip.stats,uses=perf.hits+perf.misses;
-        var rate=uses?Math.round(perf.hits*100/uses)+'%':'待滚动';
-        var times=perf.samples?Math.round(perf.load/perf.samples)+' / '+Math.round(perf.decode/perf.samples)+' ms':'待采样';
-        el('div',rows,'guide','本次阅读 · 预读命中 '+rate+' · 峰值 '+mb(perf.peak)+' MiB');
-        el('div',rows,'guide','平均加载 / 解码 '+times+' · 等待 ≥34 ms 共 '+perf.waits+' 次，最长 '+perf.longest+' ms');
+    var cards=el('div',rows,'cacheCards'),live=el('div',cards,'cacheCard');
+    el('b',live,'','本次阅读');
+    var perf=S.auditSample&&S.auditSample();
+    if(perf&&R.strip){
+        var uses=perf.hits+perf.misses,rate=uses?Math.round(perf.hits*100/uses)+'%':'待滚动';
+        el('div',live,'','命中 '+rate+' · 峰值 '+mb(perf.peak)+' MiB');
+        el('div',live,'','等待 '+perf.waits+' 次 · 最长 '+perf.longest+' ms');
+    }else el('div',live,'cacheSmall','上下连读时统计预读表现');
+    var prior=el('div',cards,'cacheCard'),title=el('b',prior,'','上次阅读检查');
+    var message=el('div',prior,'','正在读取手机记录…'),detail=el('div',prior,'cacheSmall','');
+    function history(data){
+        if(!prior.parentNode||!panel.contains(prior))return;
+        var last=data&&data.previous,m=last&&last.metrics;
+        if(!last||!m){
+            message.textContent=!data?'暂时无法读取':!data.enabled?'手机日志已关闭':'暂无上次阅读记录';
+            return;
+        }
+        var status=last.result===1?'clean':last.result===2?'left':'unknown';
+        prior.classList.add(status);
+        title.textContent='上次阅读 · '+(status==='clean'?'已完成清理':status==='left'?'存在残留':'未能确认');
+        message.textContent=(['未收到退出复查','返回书架','离开窗口','连接中断','会话结束'][last.reason]||'未完成复查')+
+            (m.peak?' · 峰值 '+mb(m.peak)+' MiB':'');
+        detail.textContent=status==='unknown'?'缺少完整的清理结果':'已释放 '+m.released+' 项 · 剩余 '+m.left+' 项';
     }
+    S.call('cacheHistory',{},history,function(){history(null);},5000);
     var grid=el('div',rows,'cacheTable');
     function entry(name,used,idle,cls){
         var line=el('div',grid,cls||'cacheLine');
@@ -336,7 +400,7 @@ function cacheOptions(){
             },'cacheConfirm');
         });
     },'cacheClear');
-    el('div',rows,'cacheInfo','按解码像素估算，含预读在途预算。无法检测或清理主机内部缓存。');
+    el('div',rows,'cacheInfo','仅统计纸渡管理的资源。等待从 34 ms 起计，图片按解码像素估算。无法检测或清理主机内部缓存。');
 }
 function timeOptions(){
     var owner=state,stats=owner.time;
@@ -413,7 +477,7 @@ function options(){
         row('手机连接',S.online?'已连接':'连接中断','查看当前连接状态。',function(){S.toast(S.online?'已连接手机':'正在等待手机');},'connect');
         row('重新连接手机','›','保留阅读现场，重新检查服务。',S.reconnect,'reconnect');
         option('resume');option('windowNotice');
-        row('更多排查工具','›','全屏状态、按键检测和触摸诊断。',tools,'diagnostics');
+        row('更多排查工具','›','查看全屏状态和按键检测记录。',tools,'diagnostics');
         row(b?'让这本书跟随默认设置':'恢复 NS2 默认设置','›','保留书签、进度、手机偏好和手柄校准。',function(){
             enter('确认恢复',function(){
                 row('取消','','保留原有设置。',back,'cancelReset');
@@ -500,9 +564,9 @@ function edge(src,down,t){
     if(capture)capture(src,down);
     if(raw)raw.textContent=(src+(down?' 按下':' 松开')+' · '+Math.round(t%100000)+'\n'+raw.textContent).slice(0,440);
 }
-S.preferences={enterReading:enterReading,leaveReading:leaveReading,open:open,key:key,closed:closed,display:display,edge:edge,capturing:function(){return !!(capture||raw);},calibrating:function(){return !!capture;}};
+S.preferences={enterReading:enterReading,leaveReading:leaveReading,reconnected:reconnected,open:open,key:key,closed:closed,display:display,edge:edge,capturing:function(){return !!(capture||raw);},calibrating:function(){return !!capture;}};
 S.listen(window,'pagehide',function(){
-    state=raw=capture=null;list=[];cats=[];
+    hideTap();state=raw=capture=null;list=[];cats=[];
 });
 S.listen(window,'resize',function(){if(S.panel==='settings'&&!preview&&!capture&&!raw)draw(rows.scrollTop);});
 }(window.Shelf,document));

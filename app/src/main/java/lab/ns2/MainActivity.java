@@ -67,8 +67,7 @@ public final class MainActivity extends Activity {
         }catch(Exception e){toast(LabService.error(this,"启动请求",prefs.getInt("port",8080),e));}
     }
     void chooseExport(int code){
-        toast("请在书库来源以外选择导出文件夹");
-        startActivityForResult(PhoneStore.picker(true),code);
+        startActivityForResult(studio.store.picker(code>=40?PhoneStore.Folder.LOGS:PhoneStore.Folder.BACKUPS,null),code);
     }
     @Override protected void onActivityResult(int request,int result,Intent data){
         super.onActivityResult(request,result,data);

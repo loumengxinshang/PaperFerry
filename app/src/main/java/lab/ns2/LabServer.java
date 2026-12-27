@@ -13,7 +13,7 @@ import static lab.ns2.Records.obj;
 /** One exchange per socket. HTTP/1.x subset shared with the desktop harness. */
 final class LabServer implements Closeable {
     interface Assets { InputStream open(String path)throws IOException; long size(String path)throws IOException; }
-    static final String VERSION="2.1.0";
+    static final String VERSION="2.2.0";
     static final String POLICY="Cache-Control: no-store, no-cache, must-revalidate, max-age=0\r\n"+
         "Pragma: no-cache\r\nExpires: Thu, 01 Jan 1970 00:00:00 GMT\r\n";
     final String session=UUID.randomUUID().toString().substring(0,12);
@@ -26,6 +26,8 @@ final class LabServer implements Closeable {
     final JSONObject profile;
     final ReaderHub hub;
     final Semaphore renders=new Semaphore(2,true);
+    // An enhancement may run alongside reading, but cannot occupy both encoders.
+    private final Semaphore enhancement=new Semaphore(1,true);
     volatile Portal portal;
     volatile ServerSocket listener;
     private final boolean loopback;
@@ -217,6 +219,7 @@ final class LabServer implements Closeable {
             }
         }
         boolean bandHit;
+        long queueMs,sendMs;
         String operation="",reasonCode="";
         Bad conflict(String reason){reasonCode=reason;return new Bad(409);}
         void logWeb(){
@@ -229,7 +232,7 @@ final class LabServer implements Closeable {
             if(path.equals("/api/ping"))route=s.getInetAddress().isLoopbackAddress()?"localCheck":"ping";
             log.phone(failed?"errors":"network",route,"status",status,"op",operation,"reason",reasonCode,
                 "trace",Diagnostics.trace(query.getOrDefault("op","")),"bytes",sent,"hit",bandHit,
-                "ms",(System.nanoTime()-nano)/1000000,"render",renderDuration);
+                "ms",(System.nanoTime()-nano)/1000000,"render",renderDuration,"queue",queueMs,"send",sendMs);
         }
         int budget=16384;
         String line()throws IOException{
@@ -321,30 +324,48 @@ final class LabServer implements Closeable {
             }else spec=new Reading.Render(page,edge,prefs,from/1000000.0,to/1000000.0);
             if(!volume.pdf&&page>volume.pages.size())throw new Bad(404);
             limit(24);
-            if(!renders.tryAcquire(5,TimeUnit.SECONDS))throw new Bad(429);
+            if(s.isClosed()||hub.closed)throw new Bad(409);
+            String op=query.getOrDefault("op","");
+            boolean pageImage=!op.equals("cover")&&!op.equals("preview")&&!method.equals("HEAD");
+            boolean hd=op.startsWith("hd");
+            boolean band=pageImage&&query.containsKey("from")&&!hd&&!op.startsWith("lens");
+            long queued=System.nanoTime();
+            byte[] bytes=band?hub.bands.take(volume,spec):null;
+            bandHit=bytes!=null;
+            renderAt=System.currentTimeMillis();
+            renderDuration=0;
+            if(bytes==null){
+                if(hd&&!enhancement.tryAcquire(5,TimeUnit.SECONDS))throw new Bad(429);
+                try{
+                    if(!renders.tryAcquire(5,TimeUnit.SECONDS))throw new Bad(429);
+                    try{
+                        if(s.isClosed()||hub.closed)throw new Bad(409);
+                        long before=System.nanoTime();
+                        queueMs=(before-queued)/1000000;
+                        renderAt=System.currentTimeMillis();
+                        bytes=band?hub.bands.render(volume,spec):hub.library.engine.jpeg(volume,spec);
+                        renderDuration=(System.nanoTime()-before)/1000000;
+                        if(band){
+                            hub.bands.record(renderDuration);
+                            hub.bands.remember(volume,spec,bytes);
+                        }
+                    }finally{renders.release();}
+                }finally{if(hd)enhancement.release();}
+            }
+            if(pageImage)rendered=new RenderSample(id,renderAt,System.currentTimeMillis(),renderDuration);
+            if(s.isClosed()||hub.closed)throw new Bad(409);
+            long[] range;
+            try{range=range(h("range"),bytes.length);}
+            catch(Bad e){extra="Content-Range: bytes */"+bytes.length+"\r\n";throw e;}
+            boolean partial=!h("range").isEmpty();
+            extra="Accept-Ranges: bytes\r\n"+(partial?"Content-Range: bytes "+range[0]+"-"+range[1]+"/"+bytes.length+"\r\n":"");
+            int length=(int)(range[1]-range[0]+1);
+            long sending=System.nanoTime();
             try{
-                if(s.isClosed()||hub.closed)throw new Bad(409);
-                String op=query.getOrDefault("op","");
-                boolean pageImage=!op.equals("cover")&&!op.equals("preview")&&!method.equals("HEAD");
-                renderAt=System.currentTimeMillis();
-                long before=System.nanoTime();
-                boolean band=pageImage&&query.containsKey("from")&&!op.startsWith("hd")&&!op.startsWith("lens");
-                byte[] bytes=band?hub.bands.take(volume,spec):null;
-                boolean hit=bytes!=null;bandHit=hit;
-                if(!hit)bytes=band?hub.bands.render(volume,spec):hub.library.engine.jpeg(volume,spec);
-                renderDuration=(System.nanoTime()-before)/1000000;
-                if(band&&!hit)hub.bands.record(renderDuration);
-                if(pageImage)rendered=new RenderSample(id,renderAt,System.currentTimeMillis(),renderDuration);
-                if(s.isClosed()||hub.closed)throw new Bad(409);
-                long[] range;
-                try{range=range(h("range"),bytes.length);}
-                catch(Bad e){extra="Content-Range: bytes */"+bytes.length+"\r\n";throw e;}
-                boolean partial=!h("range").isEmpty();
-                extra="Accept-Ranges: bytes\r\n"+(partial?"Content-Range: bytes "+range[0]+"-"+range[1]+"/"+bytes.length+"\r\n":"");
-                int length=(int)(range[1]-range[0]+1);
                 head(partial?206:200,"image/jpeg",length);
                 if(!method.equals("HEAD"))send(bytes,(int)range[0],length);
-            }finally{renders.release();}
+                out.flush();
+            }finally{sendMs=(System.nanoTime()-sending)/1000000;}
         }
         void route()throws Exception{
             if(method.equals("POST")){post();return;}
@@ -453,7 +474,7 @@ final class LabServer implements Closeable {
             if(path.equals("/api/shelf")){
                 if(hub==null)throw conflict("hubUnavailable");
                 String op=data.optString("op");
-                if(op.matches("novel|join|poll|diagnostic|ack|time|viewport|leave|home|plan|applyView|dimensions|recover|display|view|mark|favorite|edition|prefs"))operation=op;
+                if(op.matches("novel|join|poll|diagnostic|cacheHistory|ack|time|viewport|leave|home|plan|applyView|dimensions|recover|display|view|mark|favorite|edition|prefs"))operation=op;
                 quietPoll=op.equals("poll");
                 if(data.optString("op").equals("join")&&data.optLong("run")>requests.get())throw new Bad(400);
                 try{json(hub.request(ip,data));}

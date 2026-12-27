@@ -540,7 +540,7 @@ final class Studio extends Ui {
             action(row,"管理所选 · "+selected.size(),true,()->{
                 if(selected.isEmpty()){toast("请先选择作品");return;}
                 List<String> ids=new ArrayList<>(selected);
-                choose("管理 "+ids.size()+" 本",new String[]{"加入收藏","取消收藏","加入书单或移出","解除关联"},n->{
+                choose("管理 "+ids.size()+" 本",new String[]{"加入收藏","取消收藏","加入书单或移出","移出书架"},n->{
                     if(n==2)setGroup(ids);
                     else if(n==3)unlink(ids);else bulk(ids,"favorite",n==0);
                 });
@@ -583,7 +583,7 @@ final class Studio extends Ui {
         });
     }
     void unlink(List<String> ids){
-        confirm("解除 "+ids.size()+" 本作品的关联","仅从书库隐藏，保留进度和原书。可在书库管理中恢复。","解除关联",()->bulk(ids,"removed",true));
+        confirm(ids.size()==1?"移出书架？":"将 "+ids.size()+" 本作品移出书架？","保留原文件、阅读进度、书签和阅读时间。可在书库管理中恢复。","移出书架",()->bulk(ids,"removed",true));
     }
     void detail(){
         JSONObject b=book(focus);
@@ -660,7 +660,7 @@ final class Studio extends Ui {
             JSONObject linked=book(object(b,"related").optString(k));
             if(linked!=null)setting(manage,k,title(linked),()->{focus=id(linked);draw(true,0);});
         }
-        setting(manage,"解除作品关联","保留原书",()->unlink(Collections.singletonList(id))).setTextColor(alert);
+        setting(manage,"移出书架","保留原书和记录",()->unlink(Collections.singletonList(id))).setTextColor(alert);
     }
 
     private String recoveryLabel(JSONObject point){
@@ -796,33 +796,59 @@ final class Studio extends Ui {
         }
         if(count==0)note(content,"阅读时打开工具栏，即可为当前页添加书签。");
     }
+    // One full-width row per action. A long label can grow vertically even
+    // when accessibility font scaling leaves little room on a narrow phone.
+    TextView sourceAction(LinearLayout parent,String text,Runnable action){
+        LinearLayout row=group(parent,true,0);
+        row.setMinimumHeight(dp(50));padding(row,2,10);
+        TextView title=label(row,text,15,fg,false);flex(title);
+        space(row,10,0);icon(row,"chevron",16,muted);click(row,action);
+        return title;
+    }
+    void sourceCard(Catalog.Source s,boolean file){
+        LinearLayout source=tile(content);
+        label(source,s.title,17,fg,true);
+        String location=file?s.title:PhoneStore.location(Uri.parse(s.tree));
+        if(!file)note(source,location);
+        String date=s.scanned==0?"尚未完成":android.text.format.DateFormat.format("MM-dd HH:mm",s.scanned).toString();
+        note(source,modeName(s.mode)+" · "+date);
+        if(!file)note(source,s.files.size()+" 个文件 · "+s.novelCounts());
+        if(!s.issue.isEmpty())note(source,s.issue).setTextColor(alert);
+        if("comic".equals(s.mode))
+            sourceAction(source,"同时导入小说",()->scan(Uri.parse(s.tree),true,"mixed"));
+        if(file)sourceAction(source,"重新授权文件",this::openNovelFile);
+        else sourceAction(source,"重新授权或定位",()->pick(s.mode,Uri.parse(s.tree)));
+        String unlink=file?"解绑文件":"解绑文件夹";
+        sourceAction(source,unlink,()->confirm(unlink+"？",location+
+                "\n\n仅解除纸渡的读取授权，保留原书、进度和书签。其他来源中的同一本书仍可阅读。","解绑",
+                ()->store.detach(s.tree,err->{
+                    if(!live())return;
+                    toast(err.isEmpty()?store.status:err);reload();
+                }))).setTextColor(alert);
+    }
     void sources(){
         top("书库管理");
+        List<Catalog.Source> folders=new ArrayList<>(),files=new ArrayList<>();
+        for(Catalog.Source s:lib.index.sources)(Catalog.NOVEL_FILE.equals(s.mode)?files:folders).add(s);
         LinearLayout box=tile(content);
-        label(box,"只读访问",18,fg,true);
-        note(box,"选择专用书籍文件夹，自动识别漫画、版本和卷册。支持 TXT 和无加密 EPUB 小说。");
-        action(box,"导入文件夹",true,this::importFolder);space(box,0,8);
-        pair(box,"导入小说文件夹",this::importNovels,"打开小说文件",this::openNovelFile);
-        pair(box,"增量检查",()->scan(null,false),"完整扫描",()->scan(null,true));
+        action(box,"导入文件夹",true,this::importFolder);
+        note(box,"自动识别漫画、PDF 和小说，只读访问原书。");
+        sourceAction(box,"单独导入小说",()->choose("单独导入小说",new String[]{"导入小说文件夹","打开小说文件"},
+                i->{if(i==0)importNovels();else openNovelFile();}));
+        if(!folders.isEmpty()||!files.isEmpty())
+            sourceAction(box,"扫描书库",()->choose("扫描书库",new String[]{"增量检查","完整扫描"},i->scan(null,i==1)));
         scanState=note(box,store.status);
-        heading(content,"已授权来源");
-        if(lib.index.sources.isEmpty())note(content,"暂无来源");
-        for(Catalog.Source s:lib.index.sources){
-            LinearLayout source=tile(content);
-            label(source,s.title,17,fg,true);
-            note(source,s.files.size()+" 个文件 · "+(s.scanned==0?"尚未完成":android.text.format.DateFormat.format("MM-dd HH:mm",s.scanned))+
-                    " · "+modeName(s.mode));
-            if(!s.issue.isEmpty())note(source,s.issue).setTextColor(alert);
-            note(source,s.novelCounts());
-            if("comic".equals(s.mode)){
-                setting(source,"同时导入小说","保留漫画与进度",()->scan(Uri.parse(s.tree),true,"mixed"));
-            }
-            if(Catalog.NOVEL_FILE.equals(s.mode))setting(source,"重新授权","选择原文件",this::openNovelFile);
-            else setting(source,"重新授权或定位","选择原目录",()->pick(s.mode));
-            setting(source,"解除来源关联","保留原书",()->confirm("解除 "+s.title+" 的关联","解除本应用的读取权限。相同文件在其他授权来源下仍可用。保留各卷进度，重新授权后可恢复。","解除",()->store.detach(s.tree,err->{toast(err.isEmpty()?store.status:err);reload();})));
+        heading(content,"已绑定文件夹 · "+folders.size());
+        if(folders.isEmpty())note(content,"暂无绑定文件夹");
+        for(Catalog.Source s:folders)sourceCard(s,false);
+        if(!files.isEmpty()){
+            heading(content,"单独授权的文件 · "+files.size());
+            for(Catalog.Source s:files)sourceCard(s,true);
         }
+        boolean firstRemoved=true;
         for(Catalog.Book b:lib.index.books.values())if(lib.record(b.id).optBoolean("removed")){
-            setting(content,"恢复 · "+lib.title(b),"重新显示",()->change(b.id,"removed",false));
+            if(firstRemoved){heading(content,"已移出书架");firstRemoved=false;}
+            setting(content,lib.title(b),"恢复到书架",()->change(b.id,"removed",false));
         }
         List<JSONObject> missing=lib.missing();
         if(!missing.isEmpty()){
@@ -879,8 +905,9 @@ final class Studio extends Ui {
         if(lib.requiresIndexRecovery()){importFolder();return;}
         a.startActivityForResult(PhoneStore.novelPicker(),36);
     }
-    void pick(String mode){
-        importMode=mode;a.startActivityForResult(PhoneStore.picker(false),31);
+    void pick(String mode){pick(mode,null);}
+    void pick(String mode,Uri current){
+        importMode=mode;a.startActivityForResult(store.picker(PhoneStore.Folder.BOOKS,current),31);
     }
     void scan(Uri add,boolean full){scan(add,full,importMode);}
     void scan(Uri add,boolean full,String mode){
@@ -893,7 +920,7 @@ final class Studio extends Ui {
                 if(Catalog.NOVEL_FILE.equals(mode)){
                     for(Catalog.Source source:lib.index.sources)if(source.tree.equals(add.toString())&&!source.files.isEmpty()){
                         Catalog.Entry entry=source.files.get(0);
-                        if(!lib.enabled(entry.book))toast("这本书曾被隐藏，请在书库管理中恢复");
+                        if(!lib.enabled(entry.book))toast("这本书已移出书架，可在书库管理中恢复");
                         else if(!entry.problem.isEmpty())toast(entry.problem);
                         else read(obj("vol",entry.vol));
                         reload();return;
@@ -904,29 +931,43 @@ final class Studio extends Ui {
         });
         if(store.scanning.get())toast(add==null?"正在检查书库":"正在识别书籍…");
     }
+    // Retry the same scope and backup options only after the picker returned a destination.
+    private void exportResult(int request,String file,String error){
+        if(!live())return;
+        if(!error.isEmpty()){
+            dialog("导出失败").setMessage(error)
+                    .setPositiveButton("重新选择",(d,n)->main.chooseExport(request)).show();
+            return;
+        }
+        toast("已导出 "+file);
+        if(request>=40&&page.equals("logs"))redraw();
+    }
     void result(int request,int code,Intent data){
         if(code!=Activity.RESULT_OK||data==null||data.getData()==null)return;
         Uri selection=data.getData();
         if(request==31){scan(selection,false);return;}
         if(request==36){scan(selection,false,Catalog.NOVEL_FILE);return;}
+        boolean includeRemoved=request==37||request==38;
+        if((includeRemoved||request==32||request==33||request>=40&&request<49)&&store.scanning.get())
+            toast("正在检查书库，完成后将继续导出");
         if(request>=40&&request<49){
             int scope=(request-40)/3,source=(request-40)%3;
             String file="PaperFerry-Logs-"+System.currentTimeMillis()+".zip";
             android.util.DisplayMetrics d=a.getResources().getDisplayMetrics();
             JSONObject env=obj("version",LabServer.VERSION,"android",Build.VERSION.RELEASE,"sdk",Build.VERSION.SDK_INT,
                     "model",Build.MODEL,"width",d.widthPixels,"height",d.heightPixels,"logging",store.log.mode());
-            store.submit(()->store.export(selection,file,"application/zip",stream->store.log.export(stream,scope,source,env)),
-                    err->toast(err.isEmpty()?"已导出 "+file:err));
+            store.submitExport(()->store.export(selection,file,"application/zip",stream->store.log.export(stream,scope,source,env)),
+                    err->exportResult(request,file,err));
             return;
         }
-        if(request==32||request==33){
-            boolean config=request==33;
+        if(request==32||request==33||includeRemoved){
+            boolean config=request==33||request==38;
             String file="NS2-"+(config?"config":"progress")+"-"+System.currentTimeMillis()+".json";
-            store.submit(()->store.export(selection,file,"application/json",stream->{
-                JSONObject backup=lib.backup(config);
+            store.submitExport(()->store.export(selection,file,"application/json",stream->{
+                JSONObject backup=lib.backup(config,includeRemoved);
                 if(config)appendConfig(backup);
                 stream.write(backup.toString().getBytes(UTF_8));
-            }),err->toast(err.isEmpty()?"已导出 "+file:err));
+            }),err->exportResult(request,file,err));
         }
         if(request==34||request==35){
             boolean config=request==35;
@@ -937,9 +978,14 @@ final class Studio extends Ui {
                     int count=lib.restore(backup,config,false);
                     if(config)validateConfig(backup);
                     lib.verifyFiles(backup);
+                    int skipped=config?lib.missingRelations(backup):0;
+                    int removed=array(backup,"removedBooks").length();
                     ui.post(()->{
                         if(live())confirm(config?"应用配置":"恢复阅读进度","已核对 "+count+" 本作品。将替换相应记录，原始文件和来源授权不变。"+
-                                (!config&&backup.has("readingTime")?"此次恢复将替换全部阅读时间及手动调整。":"")+
+                                (removed>0?"\n将保留 "+removed+" 本作品的移出状态。":"")+
+                                (skipped>0?"\n将跳过 "+skipped+" 条目标缺失的作品关联，其他数据正常恢复。":"")+
+                                (!config&&backup.has("readingTime")?(backup.optBoolean("partialTime")?
+                                        "\n仅替换本次备份范围内的阅读时间及手动调整。":"\n此次恢复将替换全部阅读时间及手动调整。"):"")+
                                 (lib.requiresDataRecovery()?"原数据异常，将在应用内保留受损文件。":""),"确认恢复",
                                 ()->mutate(()->{
                                     synchronized(lib){
@@ -977,7 +1023,10 @@ final class Studio extends Ui {
             log.phone("phone","markProblem");toast("已标记当前时间");redraw();
         });
         heading(content,"导出到本机文件夹");
+        note(content,"在 NS2 打开上下连读漫画，从阅读器「设置 → 缓存」一键开始测试，按屏幕下方提示推摇杆和滑动。结束后选「最近一次会话」导出双端日志。");
         LinearLayout panel=tile(content);
+        String lastFolder=store.lastLogFolder();
+        if(!lastFolder.isEmpty())note(panel,"上次导出至 "+lastFolder);
         int scope=limit(options.getInt("logScope",0),0,2);
         setting(panel,"导出范围",Diagnostics.SCOPES[scope],()->choose("导出范围",Diagnostics.SCOPES,n->{
             options.edit().putInt("logScope",n).apply();redraw();
@@ -1077,9 +1126,9 @@ final class Studio extends Ui {
             if(!phone&&key.equals("layout"))choices=new String[]{"自动","单页","双页","横屏单页","上下连读"};
             if(phone&&key.equals("layout"))choices=Arrays.copyOf(choices,4);
             if(!phone&&key.equals("theme"))choices=Arrays.copyOf(choices,2);
-            if(!phone&&key.equals("windowNotice"))note(box,"按打开书架约 20 分钟估算，每个窗口提醒一次，实际关闭时间由主机决定。");
+            if(!phone&&key.equals("windowNotice"))note(box,"从打开书架网页起按 19 分 40 秒估算，预留约 20 秒。提醒开启时，最后 30 秒显示倒计时。实际关闭时间由主机决定。");
             if(!phone&&key.equals("shoulders"))note(box,"默认 ZL / ZR 翻页，L 缩小、R 放大。漫画调倍率，小说调字号。沿用原键位可恢复自定义分工。");
-            if(!phone&&key.equals("fullscreen"))note(box,"整个 NS2 · 进入阅读时申请全屏，浏览器可能需要点按。");
+            if(!phone&&key.equals("fullscreen"))note(box,"整个 NS2 · 续读时也会申请全屏。若需手势，将在首次有效交互时重试。");
             int value=current.optInt(key);
             String name=TITLES.get(key),label=choices==null?Integer.toString(value):choices[value];
             if(key.equals("stripZoom")){
@@ -1134,6 +1183,22 @@ final class Studio extends Ui {
             });
         });
     }
+    private void chooseBackup(boolean config){
+        store.io.execute(()->{
+            int[] count=lib.removedSummary();
+            ui.post(()->{
+                if(!live()||!page.equals("data"))return;
+                int normal=config?33:32;
+                if(count[0]==0){main.chooseExport(normal);return;}
+                dialog("是否包含已移出的作品？")
+                    .setMessage("已移出 "+count[0]+" 本，其中 "+count[1]+" 本有阅读记录或书签。"+
+                        (config?"本次导出作品配置与关联。":"本次导出进度、书签和阅读时间。"))
+                    .setPositiveButton("包含已移出作品",(d,n)->main.chooseExport(config?38:37))
+                    .setNeutralButton("仅备份书架作品",(d,n)->main.chooseExport(normal))
+                    .setNegativeButton("取消",null).show();
+            });
+        });
+    }
     void data(){
         top("数据与备份");
         LinearLayout files=tile(content);
@@ -1142,10 +1207,10 @@ final class Studio extends Ui {
             String size=android.text.format.Formatter.formatFileSize(a,bytes(a.getFilesDir())+bytes(new File(a.getApplicationInfo().dataDir,"shared_prefs")));
             ui.post(()->storage.setText(a.getString(R.string.storage_usage,size)));
         });
-        note(files,"进度备份包含阅读时间及手动调整。备份不含原书和目录授权。请另选书库来源外的导出文件夹。恢复前先重新授权相同来源。");
+        note(files,"进度备份包含阅读时间及手动调整。备份不含原书和目录授权。恢复前先重新授权相同来源。");
         for(boolean config:new boolean[]{false,true}){
             String label=config?"配置":"进度与书签";
-            setting(files,"导出"+label,"JSON",()->main.chooseExport(config?33:32));
+            setting(files,"导出"+label,"JSON",()->chooseBackup(config));
             setting(files,"恢复"+label,"先验证",()->a.startActivityForResult(new Intent(Intent.ACTION_OPEN_DOCUMENT)
                     .addCategory(Intent.CATEGORY_OPENABLE).setType("*/*").addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION),config?35:34));
         }

@@ -27,6 +27,9 @@ final class PhoneBands implements AutoCloseable {
     private final Map<String,Window> windows=new HashMap<>();
     private final Map<String,Set<String>> wanted=new HashMap<>();
     private final LinkedHashMap<String,byte[]> ready=new LinkedHashMap<>(32,.75f,true);
+    // Only keep a short tail for a live view. All entries count against the
+    // original compressed-phone budget and are discarded on drop/expiry.
+    private final Map<String,LinkedHashSet<String>> recent=new HashMap<>();
     private final Set<String> queued=new HashSet<>();
     private int bytes;
     private boolean closed;
@@ -43,15 +46,36 @@ final class PhoneBands implements AutoCloseable {
     synchronized byte[] take(Catalog.Volume v,Render spec){
         if(closed||library.aheadMode==0)return null;
         requests++;
-        byte[] image=ready.remove(key(v,spec));
-        if(image!=null){hits++;bytes-=image.length;}
+        byte[] image=ready.get(key(v,spec));
+        if(image!=null){hits++;remember(v,spec,image);}
         return image;
+    }
+    synchronized void remember(Catalog.Volume v,Render spec,byte[] data){
+        if(closed||library.aheadMode==0||data.length>budget(library.aheadMode))return;
+        String id=key(v,spec);
+        boolean active=false;
+        for(Window w:windows.values()){
+            if(w.volume!=v||!current(w))continue;
+            active=true;
+            LinkedHashSet<String> tail=recent.computeIfAbsent(w.owner,k->new LinkedHashSet<>());
+            tail.remove(id);tail.add(id);
+            while(tail.size()>8)tail.remove(tail.iterator().next());
+        }
+        if(!active)return;
+        byte[] old=ready.put(id,data);
+        bytes+=data.length-(old==null?0:old.length);trim();
     }
     // Foreground and speculative requests for the same JPEG share a render.
     private final ConcurrentMap<String,FutureTask<byte[]>> encoding=new ConcurrentHashMap<>();
     byte[] render(Catalog.Volume v,Render spec)throws Exception{
         String id=key(v,spec);
-        FutureTask<byte[]> job=new FutureTask<>(()->library.engine.jpeg(v,spec));
+        FutureTask<byte[]> job=new FutureTask<>(()->{
+            synchronized(this){
+                byte[] cached=library.aheadMode==0?null:ready.get(id);
+                if(cached!=null)return cached;
+            }
+            return library.engine.jpeg(v,spec);
+        });
         FutureTask<byte[]> other=encoding.putIfAbsent(id,job);
         try{
             if(other!=null)return other.get();
@@ -107,7 +131,12 @@ final class PhoneBands implements AutoCloseable {
                 try{if(!current(w))return;data=render(w.volume,spec);}
                 finally{renders.release();}
                 synchronized(this){
-                    if(!current(w))break;
+                    if(!current(w)){
+                        // A moving viewport may have advanced during encoding.
+                        // Reuse the result only for the same active volume and generation.
+                        Window next=windows.get(owner);
+                        if(next==null||next.volume!=w.volume||next.version!=w.version||!current(next))break;
+                    }
                     if(data.length>budget(library.aheadMode))continue;
                     byte[] old=ready.put(key,data);bytes+=data.length-(old==null?0:old.length);trim();
                 }
@@ -124,11 +153,11 @@ final class PhoneBands implements AutoCloseable {
     private List<Render> plan(Window w)throws Exception{
         JSONObject h=w.hint,p=library.prefs("ns",w.volume.edition.book.id);
         int dir=limit(h.optInt("dir"),-1,1);
-        int front=dir==0?2:h.optBoolean("fast")?4:h.optBoolean("start")?2:3;
+        int front=dir==0?2:h.optBoolean("fast")?5:h.optBoolean("start")?3:4;
         List<Render> a=new ArrayList<>(),b=new ArrayList<>(),out=new ArrayList<>();
         try(Document doc=library.engine.open(w.volume)){
             side(w,doc,p,dir<0?-1:1,front,a);
-            side(w,doc,p,dir<0?1:-1,dir==0?2:1,b);
+            side(w,doc,p,dir<0?1:-1,dir==0||h.optBoolean("turn")?2:1,b);
         }
         int lead=dir==0?0:Math.min(h.optBoolean("fast")?4:2,a.size());
         out.addAll(a.subList(0,lead));
@@ -168,6 +197,7 @@ final class PhoneBands implements AutoCloseable {
         while(it.hasNext()){
             Map.Entry<String,byte[]> item=it.next();boolean used=false;
             for(Set<String> set:wanted.values())if(set.contains(item.getKey())){used=true;break;}
+            if(!used)for(Set<String> tail:recent.values())if(tail.contains(item.getKey())){used=true;break;}
             if(!used||bytes>budget){bytes-=item.getValue().length;it.remove();}
         }
     }
@@ -177,8 +207,8 @@ final class PhoneBands implements AutoCloseable {
             if(!current(w)||now-w.touched>7000000000L)drop(w.owner);
     }
     synchronized void drop(String owner){
-        windows.remove(owner);if(wanted.remove(owner)!=null)trim();
+        windows.remove(owner);recent.remove(owner);wanted.remove(owner);trim();
     }
-    synchronized void clear(){windows.clear();wanted.clear();ready.clear();bytes=0;}
+    synchronized void clear(){windows.clear();wanted.clear();recent.clear();ready.clear();bytes=0;}
     public synchronized void close(){closed=true;clear();worker.shutdownNow();}
 }

@@ -163,9 +163,10 @@ final class ReaderHub implements Closeable {
         boolean opened,homeShown;
         volatile long touched;
         volatile long lastPoll;
-        long lastAnchor;
+        long lastAnchor,lastViewportOrder;
         final long doc,joined;
         boolean disconnected;
+        Diagnostics.Check check;
         volatile boolean visible=true,busy,dialog;
         volatile String scene="home",panel="";
         volatile int zoom=100,pan;
@@ -238,6 +239,7 @@ final class ReaderHub implements Closeable {
             }
             if(t-c.touched>LIVE&&!c.disconnected){
                 c.disconnected=true;
+                endReading(c,null,3);
                 c.novel.pause();
                 bands.drop(c.reader.id);
                 library.heartbeat(c.reader.id,"ns","",false,0,System.currentTimeMillis());
@@ -247,7 +249,34 @@ final class ReaderHub implements Closeable {
         }
         updateLiveness(t);
     }
+    private synchronized void sampleReading(Client c,JSONObject data){
+        if(closed||clients.get(c.reader.id)!=c||c.disconnected||!c.reader.frame.has("book"))return;
+        if(!library.log.enabled){c.check=null;return;}
+        if(c.check==null)c.check=library.log.beginCheck();
+        JSONObject sample=data.optJSONObject("audit");
+        if(sample!=null&&sample.optLong("seq",-1)!=c.reader.frame.optLong("seq"))return;
+        library.log.check(c.check,c.reader.id,sample,0);
+    }
+    private synchronized void endReading(Client c,JSONObject proof,int reason){
+        if(c.check!=null)library.log.check(c.check,c.reader.id,proof,reason);
+        c.check=null;
+    }
+    private synchronized Set<Long> liveChecks(){
+        Set<Long> active=new HashSet<>();
+        for(Client c:clients.values())if(c.check!=null)active.add(c.check.begin);
+        return active;
+    }
+    private synchronized void home(Client c,JSONObject input){
+        long seq=c.reader.frame.optLong("seq");
+        c.reader.home(input.optLong("seq"));
+        JSONObject proof=input.optJSONObject("audit");
+        endReading(c,proof!=null&&proof.optLong("seq",-1)==seq?proof:null,1);
+        bands.drop(c.reader.id);
+        library.heartbeat(c.reader.id,"ns","",false,0,System.currentTimeMillis());
+        forget(c);c.scene="home";
+    }
     synchronized void retire(Client c){
+        endReading(c,null,4);
         if(c.command!=null&&c.command.pending())c.command.finish("lost","");
         library.log.event("ns","ns2","leave","client",library.log.alias(c.reader.id),"duration",now()-c.joined);
         bands.drop(c.reader.id);c.novel.close();c.reader.close();clients.remove(c.reader.id);updateLiveness(now());
@@ -372,6 +401,18 @@ final class ReaderHub implements Closeable {
     static final class Expired extends IllegalArgumentException {
         Expired(){super("阅读会话已过期，正在重新连接");}
     }
+    // A timed-out request can still reach the phone after its successor.
+    // The sequence is independent of the hint used for PhoneBands identity.
+    private synchronized void updateBands(Client c,JSONObject request){
+        JSONObject hint=request.optJSONObject("viewport"),frame=c.reader.frame;
+        if(hint==null||hint.optLong("seq",-1)!=frame.optLong("seq",-2))return;
+        long order=request.optLong("viewportOrder");
+        if(order>0){
+            if(order<=c.lastViewportOrder)return;
+            c.lastViewportOrder=order;
+        }
+        bands.update(c.reader.id,frame,hint);
+    }
     private synchronized JSONObject poll(Client c,JSONObject data,JSONObject other){
         long seq=data.optLong("poll");
         if(seq<=c.lastPoll)return obj("stale",true);
@@ -380,6 +421,7 @@ final class ReaderHub implements Closeable {
         c.lastPoll=seq;c.visible=data.optBoolean("visible",true);
         c.touched=now();c.status(data);updateLiveness(c.touched);
         String scene=c.scene;
+        if(data.has("audit"))sampleReading(c,data);
         // A successful ping, redirect, direct browser visit or background tab is insufficient.
         // The novel surface reports busy to disable comic remote controls.
         // A restored reader can reach the shelf later in the same document.
@@ -397,12 +439,11 @@ final class ReaderHub implements Closeable {
         JSONObject out=obj("generation",library.generation,"preferenceVersion",library.preferenceVersion);
         if(c.visible&&scene.equals("read")&&!c.dialog){
             if(other==null&&!data.optBoolean("resync"))rememberView(c,data);
-            bands.update(c.reader.id,c.reader.frame,data.optJSONObject("viewport"));
+            updateBands(c,data);
         }
         else bands.drop(c.reader.id);
         put(out,"logging",library.log.mode());
         put(out,"ahead",library.aheadMode>0);
-        if(data.optBoolean("diagnose"))put(out,"performance",bands.diagnostics());
         if(other!=null)put(out,"conflict",other);
         Command cmd=c.command;
         if(cmd!=null&&cmd.pending()){
@@ -467,6 +508,7 @@ final class ReaderHub implements Closeable {
                 if(job.equals("close")){forget(c);c.scene="home";}
                 return out;
             }
+            case "cacheHistory":return library.log.previousCheck(liveChecks());
             case "diagnostic":library.log.remote(reader.id,input);return obj("ok",true);
             case "poll":return poll(c,input,reader.conflict());
             case "ack":return ack(c,input);
@@ -478,17 +520,21 @@ final class ReaderHub implements Closeable {
             }
             case "viewport":
                 rememberView(c,input);
-                if(c.visible&&!c.dialog&&c.scene.equals("read"))bands.update(reader.id,reader.frame,input.optJSONObject("viewport"));
+                if(c.visible&&!c.dialog&&c.scene.equals("read"))updateBands(c,input);
                 return obj("ok",true);
-            case "leave":rememberView(c,input);retire(c);return obj("ok",true);
-            case "home":
-                reader.home(input.optLong("seq"));bands.drop(reader.id);
-                library.heartbeat(reader.id,"ns","",false,0,System.currentTimeMillis());forget(c);c.scene="home";return obj("ok",true);
+            case "leave":{
+                rememberView(c,input);
+                JSONObject proof=input.optJSONObject("audit");
+                endReading(c,proof!=null&&proof.optLong("seq",-1)==reader.frame.optLong("seq")?proof:null,2);
+                retire(c);return obj("ok",true);
+            }
+            case "home":home(c,input);return obj("ok",true);
             case "plan":return reader.plan(input);
             case "applyView":return reader.applyView(input);
             case "dimensions":return reader.dimensions(input);
             case "recover":{
                 JSONObject result=reader.recover(input);
+                sampleReading(c,input);
                 restoreIdentity(c,input.optString("previous"));reselect(c,input.optString("previous"));
                 c.scene="read";c.busy=false;
                 lastReading=label(c);lastReadTime=System.currentTimeMillis();
@@ -497,12 +543,13 @@ final class ReaderHub implements Closeable {
             case "display":{
                 String previous=reader.frame.optString("vol");
                 JSONObject result=reader.display(input);confirmed(c,result);
+                sampleReading(c,input);
                 if(!result.optBoolean("conflict"))rememberView(c,input);
                 if(!previous.equals(reader.frame.optString("vol"))){
                     bands.drop(reader.id);
                     library.heartbeat(reader.id,"ns",reader.frame.optString("book"),c.visible,0,System.currentTimeMillis());
                 }
-                bands.update(reader.id,reader.frame,input.optJSONObject("viewport"));
+                updateBands(c,input);
                 c.scene="read";c.busy=false;c.dialog=false;lastReading=label(c);lastReadTime=System.currentTimeMillis();
                 return result;
             }

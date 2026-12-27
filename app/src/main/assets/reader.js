@@ -11,97 +11,6 @@ var vision=S.vision||{reset:function(){},changed:function(){},stop:function(){},
     clearMap:function(){},schedule:function(){},bounds:function(x,y,w,h){return {x:x,y:y,w:w,h:h};}};
 S.vision=vision;
 var box=vision.bounds;
-// Only relative times and anonymous measurements for the most recent interaction.
-S.touchReport=(function(){
-    var box=el('div',$('readerSpace'),'touchSummary'),record,on=false,timer;
-    box.hidden=true;
-    function position(){
-        if(R.strip)return -(R.strip.visualTop()-R.strip.originShift)*R.strip.area.w*R.strip.zoom;
-        var img=surface.querySelector('img');
-        return img?S.rect(img).top:null;
-    }
-    function label(n){return n==null?'未测':Math.round(n);}
-    function show(){
-        timer=null;if(!on)return;
-        var d=record;
-        if(!d){box.textContent='触摸诊断 · 尚无输入';return;}
-        var line=d.kind+' · '+d.source+'  移动 '+d.moves+' 次'+(d.ended?' · 已松手':'');
-        if(d.kind==='滑条'){
-            line+='\n触点 '+label(d.percent)+'% · 圆心 '+label(d.thumb)+'% · 填充 '+label(d.fill)+'%';
-            line+='\n目标 '+d.page+(d.fine?' · 精调':'')+(d.sent?' · 提交 '+d.sent+' 次':'')+' · '+d.state;
-        }else if(d.kind==='正文'){
-            line+='\n'+(d.direction||'待判向')+' · 指 '+label(d.dy)+' / 图 '+label(d.pixels)+' px';
-            line+='\n首动 '+label(d.first)+' · 画面 '+label(d.changed)+' · 绘制机会 '+label(d.paint)+' ms\n'+d.state;
-        }else line+=' · '+d.state;
-        if(d.cost)line+='\n'+d.cost;
-        box.textContent=line;
-    }
-    function queue(){if(on&&!timer)timer=setTimeout(show,75);}
-    function sampleRail(d){
-        var node=$('thumb');if(!node||!$('track'))return;
-        var a=S.rect(node),r=S.rect($('track')),f=S.rect($('track').firstChild);
-        d.thumb=100*((a.left+a.right)/2-r.left)/r.width;
-        d.fill=100*(f.right-r.left)/r.width;
-    }
-    function opportunity(d){
-        if(d.pending)return;
-        d.pending=true;frame(function(){
-            if(d!==record)return;
-            d.pending=false;
-            if(d.kind==='滑条')sampleRail(d);
-            else if(d.paint==null&&d.changed!=null)d.paint=now()-d.start;
-            queue();
-        });
-    }
-    function release(){
-        if(!record)return;
-        record.ended=true;
-        if(record.kind==='滑条')sampleRail(record);
-        queue();
-    }
-    function move(){
-        if(!record)return;
-        record.moves++;if(record.first==null)record.first=now()-record.start;
-        queue();
-    }
-    function status(state){if(record){if(state.indexOf('提交 1')===0)record.sent=(record.sent||0)+1;record.state=state;queue();}}
-    function phase(op,state){
-        if(!record||!op||op.touch!==record)return;
-        var row=op.rows[op.rows.length-1]||{},a=op.stats||{};
-        record.cost='计划 '+label(a.planMs)+' · 传输 '+label(row.loadMs==null?null:row.loadMs-row.requestMs)
-            +' · 解码 '+label(row.decodeMs==null?null:row.decodeMs-row.loadMs)+' · 交接 '+label(a.replaceMs)+' ms';
-        status(state);
-    }
-    return {
-        enable:function(value){on=value;record=null;clearTimeout(timer);timer=null;box.hidden=!on;box.textContent="";if(on)show();},
-        enabled:function(){return on;},
-        start:function(kind,source){
-            if(!on)return;
-            record={kind:kind,source:source,moves:0,start:now(),top:kind==='正文'?position():null,state:'按下',pixels:0};queue();
-        },
-        alias:function(name){if(record&&record.source.length<12)record.source+='→'+(name==='touch'?'触摸':name==='pointer'?'指针':'鼠标');},
-        rail:function(t,page,fine){
-            if(!record)return;
-            record.percent=100*t;record.page=page;record.fine=fine;opportunity(record);
-        },
-        finger:function(dy,end){if(!record)return;record.dy=dy;if(end)release();else move();},
-        applied:function(dir){
-            if(!record||record.kind!=='正文')return;
-            var d=record,n=position();d.direction=dir;
-            if(n!=null&&d.top!=null)d.pixels=n-d.top;
-            if(d.pixels&&d.changed==null){d.changed=now()-d.start;opportunity(d);}
-            status(R.strip&&R.strip.loading?'等待图带':d.pixels?'已有画面移动':'画面未动');
-            if(R.strip){
-                var l=R.strip;
-                d.cost='可见 '+l.tiles.length+' 带'+
-                    (l.gapPx?' · 占位 '+l.gapPx+' px':'')+(l.loading&&l.loading.reused?' · 复用中':'');
-            }
-        },
-        attach:function(op){if(record)op.touch=record;},
-        move:move,release:release,status:status,phase:phase,
-        cancel:function(why){status('取消 · '+why);}
-    };
-}());
 var ticket=0,metrics,stepCount=0,acceptRevision,transitionToken=0;
 // Loading status has its own owner. It must never dismiss a choice,
  // a saved-position conflict or an explicit retry.
@@ -135,8 +44,9 @@ function item(){return R.current&&S.volumes[R.current.vol];}
 function prefs(){return R.current?R.current.prefs:S.prefs;}
 // Once decoding completes, drop the request closure and its batch references.
 function cancelDecoded(){S.release(this);}
-function imagePage(v,p,edge,trace,from,to,ok,err,row,left,right){
+function imagePage(v,p,edge,trace,from,to,ok,err,row,left,right,stream){
     var img=new Image(),finished=false;
+    if(stream)img.decoding='async';
     row.requestMs=now()-row.start;
     img.onload=function(){
         if(finished)return;
@@ -144,10 +54,22 @@ function imagePage(v,p,edge,trace,from,to,ok,err,row,left,right){
         function complete(){
             if(finished)return;finished=true;img.onload=img.onerror=null;
             row.decodeMs=now()-row.start;
-            if(S.diagnose)S.lastRaster={load:row.loadMs-row.requestMs,decode:row.decodeMs-row.loadMs};
             img._trace=trace;img.cancel=cancelDecoded;
-            S.report('raster',{trace:trace,load:Math.round(row.loadMs-row.requestMs),decode:Math.round(row.decodeMs-row.loadMs),
-                width:img.naturalWidth,height:img.naturalHeight});
+            // Continuous bands are counted in full by loadBand. Sample the
+            // expensive resource lookup and the separate wire event together.
+            if(!S.logging||stream&&!stream.sampleRaster()){ok(img);return;}
+            var metrics={trace:trace,load:Math.round(row.loadMs-row.requestMs),decode:Math.round(row.decodeMs-row.loadMs),
+                width:img.naturalWidth,height:img.naturalHeight};
+            // Optional timings only. Do not log resource names or keep a local timeline.
+            if(S.logging&&window.performance&&performance.getEntriesByName)try{
+                var entries=performance.getEntriesByName(img.src,'resource'),timing=entries[entries.length-1];
+                if(timing&&timing.responseStart>0&&timing.responseEnd>=timing.responseStart){
+                    metrics.ttfb=Math.round(timing.responseStart-timing.startTime);
+                    metrics.receive=Math.round(timing.responseEnd-timing.responseStart);
+                    metrics.dispatch=Math.max(0,metrics.load-Math.round(timing.duration));
+                }
+            }catch(ignore){}
+            S.report('raster',metrics);
             ok(img);
         }
         function reject(){if(!finished){finished=true;S.report('decodeError',{trace:trace});err('decode','图像解码失败');}}
@@ -167,6 +89,83 @@ function prepare(request){
         stats:{op:id,target:request.page,vol:request.vol,step:request.step||0,why:request.why||'open',input:R.trigger||{}}};
     if(request.command)op.stats.command=request.command.id;
     R.trigger=null;return op;
+}
+// These counters live only while a comic is open. Never keep image history.
+// Borrow references synchronously across teardown to verify detached requests too.
+var counters=null;
+function readingImages(){
+    var all=[],line=R.strip;
+    function add(img){
+        if(img&&img.getAttribute('src')&&all.indexOf(img)<0)all.push(img);
+    }
+    function addTile(t){add(t.img);}
+    Array.prototype.forEach.call(surface.querySelectorAll('img'),add);
+    Array.prototype.forEach.call($('fine').querySelectorAll('img'),add);
+    if(vision.pendingImages)vision.pendingImages(add);
+    if(line){line.tiles.forEach(addTile);line.reserve.forEach(addTile);line.jobs.forEach(addTile);line.fills.forEach(addTile);}
+    [R.batch,line&&line.loading].forEach(function(job){if(job&&job.images)job.images.forEach(add);});
+    return all;
+}
+function lensPixels(){return $('lens').width*$('lens').height;}
+function imageBytes(list){
+    return list.reduce(function(n,img){return n+img.naturalWidth*img.naturalHeight*4;},lensPixels()*4);
+}
+function startCounters(){
+    var list=readingImages();
+    counters={startCount:list.length+(lensPixels()?1:0),startBytes:imageBytes(list)};
+}
+function addCounters(out,line){
+    if(!line)return;
+    line.account(now());
+    var stats=line.stats;
+    ['t16','t32','hits','misses','waits','pressures','samples','load','decode',
+        'longWaits','waitMs','zoomKept','frameCount','frameLate','blanks','filled','fillMs',
+        'guardPolls','frameStalls','readyStalls','panStalls','shortFrames','readyShort'].forEach(function(key){
+        out[key]=(out[key]||0)+stats[key];
+    });
+    out.peak=Math.max(out.peak||0,stats.peak);
+    out.longest=Math.max(out.longest||0,stats.longest);
+    out.framePeak=Math.max(out.framePeak||0,stats.framePeak);
+    ['pollPeak','panPeak','readyPeak','shortPeak','inputMs','moveMs','transformMs','bandMs','swapMs','loadPeak','decodePeak'].forEach(function(key){
+        out[key]=Math.max(out[key]||0,stats[key]);
+    });
+    out.fillPeak=Math.max(out.fillPeak||0,stats.fillPeak);
+    out.maxJobs=Math.max(out.maxJobs||0,stats.maxJobs);
+    if(line.continuous){
+        out.quality=line.plan.prefs.quality||0;
+        out.speed=S.prefs&&S.prefs.scrollSpeed!==undefined?S.prefs.scrollSpeed:1;
+    }
+    out.denied=(out.denied||0)+line.denied;
+    out.brakes=(out.brakes||0)+line.brakes;
+}
+S.auditSample=function(){
+    if(!counters||!R.current)return;
+    var line=R.strip,out=S.extend({seq:R.current.seq},counters);
+    if(line){
+        out.bytes=line.snapshot().bytes;out.tier=line.budget/262144;
+        addCounters(out,line);
+    }
+    return out;
+};
+function auditExit(){
+    var v=S.logging&&S.auditSample();
+    if(!v)return function(){counters=null;};
+    var images=readingImages(),line=R.strip;
+    v.before=images.length+(lensPixels()?1:0);
+    v.beforeBytes=imageBytes(images);
+    return function(){
+        // Count any image still carrying a source, including a removed DOM node.
+        var remaining=readingImages();
+        images.forEach(function(img){
+            if(img.getAttribute('src')&&remaining.indexOf(img)<0)remaining.push(img);
+        });
+        v.left=remaining.length+(lensPixels()?1:0);
+        v.released=Math.max(0,v.before-v.left);
+        v.checked=!(line&&(line.jobs.length||line.reserve.length||line.loading||line.measuring||line.fills.length||line.sizing))&&
+            !R.batch&&!(vision.pending&&vision.pending())?1:0;
+        counters=null;
+        return v;
+    };
 }
 function dispose(node){
     if(!node)return;
@@ -188,7 +187,6 @@ function cancel(why){
 function fail(op,why,reason){
     if(R.batch!==op)return;
     var cmd=op.req.command;op.req.command=null;
-    S.touchReport.phase(op,'加载失败');
     cancel(why);stopFlight(false);stepCount=0;
     if(op.req.trial)return;
     if(S.interrupt)S.interrupt('failure');
@@ -202,7 +200,6 @@ S.jumpOffline=function(){
     if(!R.batch)return;
     var op=R.batch;failed=op.req;R.issue='连接中断，跳页未完成';
     cancel('disconnect');leaveFailed.hidden=false;
-    S.touchReport.phase(op,'断线未跳转');
     S.toast(R.issue,0,'重试',retry);
 };
 function retry(){
@@ -304,9 +301,9 @@ function open(request){
     cancel('superseded');failed=null;R.issue=null;leaveFailed.hidden=true;$('toast').hidden=true;
     if(!R.current&&!flightCover){fly(false);}
     var op=R.batch=prepare(request);
-    if(request.why==='jump'||request.why==='return')S.touchReport.attach(op);S.busy=true;startHint(op);
+    S.busy=true;startHint(op);
     if(request.why==='jump'&&R.current&&request.vol===R.current.vol&&!request.command)op.origin=locationOf(R.current);
-    if(!R.current&&S.preferences)S.preferences.enterReading();
+    if(!R.current&&S.preferences)S.preferences.enterReading(request.why==='reentry');
     if(!R.current)S.covers();
     var area=S.measure(request.values||S.effective(target.book.id));
     var payload={seq:op.seq,trace:op.trace,vol:request.vol,stamp:target.vol.stamp,page:request.page||0,image:request.image||'',
@@ -473,7 +470,10 @@ function finish(op,node){
             }
             var old=surface.firstChild,prior=R.current;
             vision.reset();if(S.endGestures)S.endGestures();
-            if(R.strip)R.strip.destroy();
+            if(R.strip){
+                if(counters)addCounters(counters,R.strip);
+                R.strip.destroy();
+            }
             R.strip=op.strip||null;R.current=op.plan;R.batch=null;clearTimeout(op.timer);stopHint(op);
             if(prior&&prior.book===op.plan.book)R.current.base=prior.base;
             else R.ignored=0;
@@ -486,7 +486,12 @@ function finish(op,node){
             var rel=refreshed&&prior.prefs.rotation!==op.plan.prefs.rotation?relativePosition():null;
             S.arrange(op.plan.prefs);
             if(old)surface.replaceChild(node,old);else surface.appendChild(node);
-            if(R.strip){R.strip.update();R.strip.previousTop=R.strip.top;}
+            if(R.strip){
+                R.strip.update();R.strip.previousTop=R.strip.top;
+                if(R.strip.area.w!==S.w||R.strip.area.h!==S.h){
+                    var line=R.strip;frame(function(){if(line===R.strip&&line.live)line.resize(S.area);});
+                }
+            }
             else if(op.anchor){
                 R.zoom=op.anchor.zoom;transform(false,op.anchor);
             }else if(op.req.trial){
@@ -498,7 +503,7 @@ function finish(op,node){
             if(!prior||prior.vol!==R.current.vol)S.lastInput=now();
             S.reading=true;S.busy=false;paper.hidden=false;
             stopFlight(false);$('shell').hidden=true;S.dropCovers();
-            dispose(old);number();S.configInput();
+            dispose(old);if(!prior||!counters)startCounters();number();S.configInput();
             if(op.req.settings)op.req.settings(true);
             if(op.req.trial)return;
             if(S.preferences)S.preferences.display();
@@ -509,7 +514,6 @@ function finish(op,node){
             frame(function(){
                 if(!S.alive||S.rebinding||op.plan!==R.current)return;
                 op.stats.paintOpportunityMs=now()-op.start;
-                S.touchReport.phase(op,'显示 '+R.current.page+' · 等待确认');
                 commit(op,op.req.refresh,op.req.accept);
                 if(R.strip)R.strip.queueWarm(0);
             });
@@ -529,7 +533,7 @@ function number(){
 var anchorSerial=0;
 S.readingAnchor=function(){
     var p=R.current,l=R.strip;
-    if(!p||R.batch||R.temporary||view||R.conflict||R.issue||S.blocked)return null;
+    if(!p||l&&l.awaitingPage||R.batch||R.temporary||view||R.conflict||R.issue||S.blocked)return null;
     var xy=relativePosition(),top=p.page;
     if(l){
         top=l.page(l.top);
@@ -564,9 +568,18 @@ function transmit(task){
         if(R.queue){var next=R.queue;R.queue=null;transmit(next);}
         else if(R.afterSave){var action=R.afterSave;R.afterSave=null;action();}
     }
-    call('display',task.data,function(out){
+    // Keep diagnostics out of progress retry/queue payloads.
+    var message=task.data,ack=null,attempt=0;
+    if(!message.refresh&&S.newReceipt){
+        if(!R.receipt||R.receipt.vol!==task.point.vol)R.receipt=S.newReceipt(task.point.vol);
+        ack=R.receipt;attempt=ack.start();
+    }
+    if(op&&S.logging&&R.current===task.point){
+        message=S.extend({},task.data);message.audit=S.auditSample();
+    }
+    call('display',message,function(out){
+        if(ack)ack.end(attempt,out,!!R.queue);
         if(op){op.stats.commitMs=now()-start;trace(op,out.conflict?'conflict':out.refresh?'refresh':'saved');}
-        S.touchReport.phase(op,out.conflict?'进度冲突':out.saved?'确认 '+out.frame.page:'已显示');
         var entry=S.volumes[out.frame.vol];
         if(R.current===task.point&&out.frame.seq===R.current.seq)R.current.screen=out.frame.screen;
         if(out.saved&&entry&&out.rev>=(entry.book.rev||0)){
@@ -590,7 +603,7 @@ function transmit(task){
         }
         done();
     },function(reason,code,expired){
-        S.touchReport.phase(op,'确认失败');
+        if(ack)ack.end(attempt,null,false);
         if(op){trace(op,'commit-failed',reason);if(op.req.command)S.ack(op.req.command,'failed','连接中断');}
         if(!R.queue&&task.point===R.current){
             if(code===0||code>=500||expired)R.retrySave=task;
@@ -729,7 +742,7 @@ function exit(toHome,command){
     if(zoomPending||zoomBusy){
         zoomExit=function(){exit(toHome,command);};persistZoom();return;
     }
-    S.stopGlide();S.touchReport.enable(false);abandonView();
+    S.stopGlide();abandonView();
     cancel('exit');stopFlight(false);closePanel();stepCount=0;failed=null;R.issue=null;leaveFailed.hidden=true;$('toast').hidden=true;
     if(!R.current){S.reading=false;if(S.preferences)S.preferences.leaveReading();$('shell').hidden=false;S.covers();return;}
     if(S.rebinding){R.waiting=null;S.toast('正在核对会话，请稍后退出');return;}
@@ -739,16 +752,18 @@ function exit(toHome,command){
             S.popup('进度尚未送达','退出后未提交的位置可能无法恢复。',[['重试保存',retryPosition],['仍然退出',function(){R.retrySave=null;exit(toHome,command);}]]);
             return;
         }
+        var reviewed=auditExit();
+        vision.reset();
         if(R.strip)R.strip.destroy();R.strip=null;
-        vision.reset();if(S.endGestures)S.endGestures();
-        S.reading=false;R.current=null;R.ignored=null;R.returnPoint=R.manualReceipt=null;if(S.preferences)S.preferences.leaveReading();R.unsent=false;R.waiting=null;S.blocked=false;
+        if(S.endGestures)S.endGestures();
+        S.reading=false;R.current=R.receipt=null;R.ignored=null;R.returnPoint=R.manualReceipt=null;if(S.preferences)S.preferences.leaveReading();R.unsent=false;R.waiting=null;S.blocked=false;
         R.zoom=1;R.x=R.y=R.mx=R.my=0;R.box=null;S.arrange({inset:S.prefs.inset});
         $('shell').hidden=false;
         if(toHome){S.detail=null;S.zone='books';S.index=0;}
         S.backShell();S.covers();
         if(!toHome)fly(true);
         dispose(surface.firstChild);paper.hidden=true;
-        call('home',{seq:++S.seq},function(){
+        call('home',{seq:++S.seq,audit:reviewed()},function(){
             if(command)S.ack(command,'done');
             S.forceView=true;
         },function(msg){S.toast(msg,0,'重新连接',S.reconnect);});
@@ -812,10 +827,10 @@ function zoomStep(dir){
     if(dir>0){for(i=0;i<levels.length;i++)if(levels[i]>current+.01){zoom(levels[i]);return;}}
     else for(i=levels.length-1;i>=0;i--)if(levels[i]<current-.01){zoom(levels[i]);return;}
 }
-function pan(dx,dy,live){
+function pan(dx,dy,live,axisRate){
     if(!R.current||S.busy||S.rebinding||S.blocked)return;
     if(R.temporary){vision.move(R.temporary.x-dx/R.temporary.scale,R.temporary.y-dy/R.temporary.scale);return;}
-    if(R.strip){R.strip.pan(dx,dy,live);return;}
+    if(R.strip){R.strip.pan(dx,dy,live,axisRate);return;}
     var x=R.x,y=R.y;
     R.x=clamp(x+dx,-R.mx,R.mx);R.y=clamp(y+dy,-R.my,R.my);
     if(x!==R.x||y!==R.y){transform();vision.changed(true);}
@@ -856,7 +871,11 @@ function resize(){
     if(view){restoreView('视口变化，已取消试看',true);return;}
     vision.reset();if(S.endGestures)S.endGestures();
     var wide=S.w>S.h,rel=relativePosition();S.arrange(prefs());
-    if(R.strip){R.strip.saveNow();R.strip.pause();R.strip.resize(S.area);}
+    if(R.strip){
+        var area=R.strip.area;
+        if(area.w===S.area.w&&area.h===S.area.h&&area.angle===S.area.angle)return;
+        R.strip.saveNow();R.strip.pause();R.strip.resize(S.area);
+    }
     else{
         transform(false,rel);vision.schedule();
         if(wide!==(S.w>S.h)&&prefs().layout===0&&!R.batch&&!S.panel)redraw(false);
@@ -869,10 +888,23 @@ function Ribbon(plan){
     this.continuous=!!plan.continuous;
     if(this.continuous)this.zoom=clamp((plan.prefs.stripZoom||100)/100,.5,4);
     this.gapPx=0;this.originShift=0;
+    this.fills=[];this.blankCount=0;
     this.reserve=[];this.direction=1;this.coolUntil=0;
     this.rate=0;this.demandAt=0;this.latency=100;
     this.stats={hits:0,misses:0,waits:0,longest:0,peak:0,samples:0,load:0,decode:0};
-    this.budget=4*1024*1024; // RGBA pixels including the one speculative request.
+    this.zoomUntil=this.frontUntil=0;this.worstRecent=0;
+    this.stats.longWaits=this.stats.waitMs=0;
+    this.stats.blanks=this.stats.filled=this.stats.fillMs=this.stats.fillPeak=0;
+    this.stats.maxJobs=this.stats.zoomKept=this.stats.frameCount=this.stats.frameLate=this.stats.framePeak=0;
+    this.stats.shortFrames=this.stats.readyShort=this.stats.shortPeak=0;
+    this.stats.guardPolls=this.stats.frameStalls=this.stats.readyStalls=this.stats.panStalls=0;
+    this.stats.pollPeak=this.stats.panPeak=this.stats.readyPeak=this.stats.inputMs=this.stats.moveMs=0;
+    this.stats.transformMs=this.stats.bandMs=this.stats.swapMs=this.stats.loadPeak=this.stats.decodePeak=0;
+    this.jobs=[];this.budget=(this.continuous?32:16)*262144;
+    this.tierAt=now();this.fastSince=this.lastWait=0;
+    this.stats.t16=this.stats.t32=this.stats.pressures=0;
+    this.denied=this.brakes=this.slowLoad=this.turnUntil=0;
+    this.sizeRetry=this.recoverAt=this.serialUntil=0;
     this.margin=this.continuous&&plan.prefs.crop===2?crop(null,plan.prefs):[0,0,0,0];
     // Keep geometry only. Outer margins are estimated from the first visible
     // bands of each page. Never fetch its unseen top or bottom for auto crop.
@@ -893,10 +925,11 @@ Ribbon.prototype.reflow=function(z){
     }
 };
 Ribbon.prototype.resize=function(area){
-    var p=this.page(this.top)-1,offset=this.top-this.points[p];
+    var p=this.page(this.top)-1,offset=(this.top-this.points[p])/this.heights[p];
+    var limitBefore=this.panLimit(this.zoom),relative=limitBefore?this.panX/limitBefore:0;
     this.area=area;this.reflow(this.zoom);
-    var limit=this.panLimit(this.zoom);this.targetX=clamp(this.panX,-limit,limit);
-    this.relayout=true;this.move(this.points[p]+offset);
+    var limit=this.panLimit(this.zoom);this.targetX=clamp(relative*limit,-limit,limit);
+    this.relayout=true;this.move(this.points[p]+offset*this.heights[p]);
 };
 Ribbon.prototype.max=function(z){
     return Math.max(0,this.points[this.points.length-1]-this.area.h/(this.area.w*(z||this.zoom)));
@@ -918,11 +951,19 @@ Ribbon.prototype.measureMissing=function(op,ready,error){
     while(n<=last&&p.ratios[n-1]>0)n++;
     if(n>last)return false;
     var generation=l.version;
-    op.abort=call('dimensions',{vol:p.vol,seq:p.seq,stamp:p.stamp,page:n,total:p.total},function(out){
+    function measured(out){
         if(generation!==l.version||!l.live||R.batch!==op&&l.loading!==op)return;
-        l.applySizes(out,z);
-        l.build(op,ready,error);
-    },function(msg){if(generation===l.version)error('size',msg);},12000);
+        l.applySizes(out,z);l.build(op,ready,error);
+    }
+    function failed(msg){if(generation===l.version)error('size',msg);}
+    var job=l.measuring;
+    if(job&&Math.abs(job.page-n)<=4){
+        job.take=measured;job.fail=failed;
+        op.abort=function(){if(l.measuring===job){l.measuring=null;job.abort();}};
+    }else{
+        if(job){l.measuring=null;job.abort();}
+        op.abort=call('dimensions',{vol:p.vol,seq:p.seq,stamp:p.stamp,page:n,total:p.total},measured,failed,12000);
+    }
     return true;
 };
 // Keep the displayed viewport only until its replacement decodes.
@@ -934,31 +975,86 @@ Ribbon.prototype.canWarm=function(){
         !R.batch&&!R.temporary&&!R.conflict&&!R.issue&&!view&&!this.problem&&!this.relayout&&
         this.zoom===this.targetZoom&&now()>=this.coolUntil;
 };
+Ribbon.prototype.forget=function(job,cancel){
+    var i=this.jobs.indexOf(job);
+    if(i<0)return false;
+    this.jobs.splice(i,1);clearTimeout(job.timer);
+    if(cancel)job.img.cancel();
+    return true;
+};
 Ribbon.prototype.cancelWarm=function(){
-    var job=this.warming;this.warming=null;
-    if(!job)return;
-    clearTimeout(job.timer);
-    if(job.img)job.img.cancel();
-    if(job.abort)job.abort();
+    while(this.jobs.length)this.forget(this.jobs[0],true);
+    // Once an in-flight measurement is claimed by a visible placeholder,
+    // clearing optional prefetch must not strand the foreground request.
+    var m=this.measuring;
+    if(m&&m.take&&this.sizing)return;
+    this.measuring=null;
+    if(m&&m.abort)m.abort();
 };
 Ribbon.prototype.clearWarm=function(){
     clearTimeout(this.wake);this.wake=null;
-    var freed=this.reserve.length+(this.warming?1:0);
+    var freed=this.reserve.length+this.jobs.length;
     if(freed)S.report('purge',{released:freed});
     this.cancelWarm();
     this.reserve.forEach(function(t){S.release(t.img);});
     this.reserve=[];
 };
-Ribbon.prototype.pressure=function(){
-    if(this.loading)this.pause();
-    this.clearWarm();this.coolUntil=now()+15000;
+// Keep the temporary buffer bounded. Memory pressure overrides normal capacity.
+Ribbon.prototype.account=function(t){
+    var key='t'+(this.budget/262144);
+    this.stats[key]+=Math.max(0,t-this.tierAt);
+    this.tierAt=t;
 };
-Ribbon.prototype.buffered=function(id){return S.find(this.tiles,id)||S.find(this.reserve,id);};
+Ribbon.prototype.setBudget=function(mib){
+    if(this.budget===mib*262144)return;
+    this.account(now());this.budget=mib*262144;
+    this.trimWarm(this.windowBands());
+    if(S.logging)S.report('tier',{count:mib,bytes:this.snapshot().bytes,denied:this.denied,
+        hits:this.stats.hits,misses:this.stats.misses,frames:this.stats.frameCount,
+        blocked:this.stats.frameLate,blanks:this.stats.blanks,filled:this.stats.filled,fillMs:this.stats.fillMs});
+};
+Ribbon.prototype.tier=function(t){
+    if(this.continuous&&t>=this.recoverAt)this.setBudget(32);
+};
+Ribbon.prototype.pressure=function(){
+    this.stats.pressures++;
+    this.zoomUntil=0;
+    if(this.loading)this.pause();
+    this.clearWarm();
+    this.setBudget(16);this.coolUntil=now()+15000;
+    this.recoverAt=now()+60000;this.serialUntil=this.recoverAt;
+};
+Ribbon.prototype.buffered=function(id){
+    var t=S.find(this.tiles,id);
+    return t&&!t.img._blank?t:S.find(this.reserve,id);
+};
 Ribbon.prototype.promote=function(id){
     for(var i=0;i<this.reserve.length;i++)if(this.reserve[i].id===id)this.reserve.splice(i,1);
 };
+// Rank completed and requested bands together. Never evict the next neighbour
+// to make room for a more distant decode, even if the latter finishes first.
+Ribbon.prototype.trimWarm=function(order){
+    var l=this,keep=[],used=0,count=0;
+    order.forEach(function(t){
+        var item=S.find(l.reserve,t.id)||S.find(l.jobs,t.id);
+        if(!item||count>=8||used+item.pixels>l.budget)return;
+        keep.push(item);used+=item.pixels;count++;
+    });
+    l.reserve=l.reserve.filter(function(t){
+        if(keep.indexOf(t)>=0)return true;
+        S.release(t.img);return false;
+    });
+    l.jobs.slice().forEach(function(j){if(keep.indexOf(j)<0)l.forget(j,true);});
+    return used;
+};
 Ribbon.prototype.park=function(t){
     var img=t.img;
+    if(img._blank){
+        if(img.parentNode)img.parentNode.removeChild(img);
+        this.blankCount--;this.cancelFill(t.id);
+        if(!this.blankCount&&this.sizing){this.sizing.abort();this.sizing=null;}
+        return;
+    }
     if(!this.canWarm()||S.find(this.reserve,t.id)||t.page>this.plan.total){
         S.release(img);return;
     }
@@ -967,123 +1063,200 @@ Ribbon.prototype.park=function(t){
     if(img.parentNode)img.parentNode.removeChild(img);
     img._piece=null;
     t.pixels=size;this.reserve.unshift(t);
-    // The oldest decode is often the very next band. When a trailing
-    // image leaves the screen, rank by the destination, never by age.
     var visible=this.visible(this.target,this.targetZoom);
-    var order=visible.concat(this.windowBands(this.target,visible)),rank={};
-    order.forEach(function(b,i){rank[b.id]=i+1;});
-    if(this.warming&&!rank[this.warming.id])this.cancelWarm();
-    this.reserve.sort(function(a,b){return (rank[a.id]||999)-(rank[b.id]||999);});
-    var total=this.warming?this.warming.pixels:0,count=this.warming&&this.warming.img?1:0;
-    this.reserve=this.reserve.filter(function(band){
-        if(!rank[band.id]||count>=8||total+band.pixels>this.budget){S.release(band.img);return false;}
-        total+=band.pixels;count++;return true;
-    },this);
+    this.trimWarm(visible.concat(this.windowBands(this.target,visible)));
+};
+// Milliseconds of lead. Keep a decaying high-water mark for bursts without
+// retaining a history of samples on the console.
+Ribbon.prototype.driving=function(){
+    var t=now();
+    return this.continuous&&this.fastSince&&this.demandAt-this.fastSince>=450&&
+        t-this.demandAt<550&&t>=this.turnUntil;
+};
+Ribbon.prototype.horizon=function(){
+    if(!this.driving())return clamp(Math.max(this.latency*1.6,this.slowLoad)+110,350,1250);
+    // Budget for a recent slow response plus decode and one display turn.
+    // The high-water estimate falls more slowly than the short moving mean.
+    return clamp(Math.max(this.latency*1.65,this.worstRecent)+150,430,1500);
 };
 Ribbon.prototype.windowBands=function(top,visible){
     var l=this,z=l.zoom,h=l.area.h/(l.area.w*z);
     if(top===undefined)top=l.top;
-    var end=top+h;
-    var active=now()-l.demandAt<450,fast=active&&l.rate>1;
-    var ahead=h*(active?clamp(2+l.rate*(.42+l.latency/500),2,4):2),behind=h;
+    var end=top+h,t=now(),active=t-l.demandAt<550,turn=t<l.turnUntil;
+    var hungry=active&&t<l.frontUntil&&l.driving();
+    var ahead=h*(active?clamp(2+l.rate*l.horizon()/1000,2,4):2);
+    // Keep two recently crossed bands in the moving window. Otherwise
+    // the furthest candidate can evict a band just before a reversal.
+    var behind=h*(turn?1.65:l.continuous?1.2:1);
     var after=l.visible(end,z,end+(l.direction>0?ahead:behind));
     var before=l.visible(Math.max(0,top-(l.direction>0?behind:ahead)),z,top).reverse();
     var front=l.direction>0?after:before,back=l.direction>0?before:after;
     function missing(t){return !S.find(visible||l.tiles,t.id);}
     front=front.filter(missing);back=back.filter(missing);
-    // Give an immediate reversal a ready neighbour before filling the tail.
-    var lead=fast?4:active?3:2;
-    return front.slice(0,lead).concat(back.slice(0,1),front.slice(lead),back.slice(1)).slice(0,8);
+    // Keep the adjacent reverse band even when high quality can only fit three.
+    var lead=turn?1:active&&l.rate>1&&l.budget>=4*2100000?3:2;
+    var protect=turn||active&&l.budget>=32*262144?2:1;
+    if(hungry){
+        // A stable four-band prefix avoids repeatedly evicting and
+        // re-fetching the same tail when response times fluctuate.
+        lead=4;
+        // Keep one reverse neighbour at very high speed or briefly after
+        // a missed handoff. Restore the second once the burst passes.
+        protect=l.rate>=2||(l.lastWait&&t-l.lastWait<850)?1:2;
+    }
+    return front.slice(0,lead).concat(back.slice(0,protect),front.slice(lead),back.slice(protect)).slice(0,8);
 };
 Ribbon.prototype.queueWarm=function(delay){
     var l=this;
+    if(l.blankCount&&!l.fills.length&&!l.sizing&&!l.fillTimer)l.fillVisible();
     if(l.wake||!l.canWarm())return;
-    l.wake=setTimeout(function(){l.wake=null;l.warm();},delay===undefined?(now()-l.demandAt<450?0:12):delay);
+    l.wake=setTimeout(function(){l.wake=null;l.warm();},delay===undefined?(now()-l.demandAt<550?0:12):delay);
+};
+// Match Reading.Render.dimensions and the millionth-coordinate wire format.
+// Round outwards. Unknown PDF page geometry must be resolved before dispatch.
+Ribbon.prototype.cost=function(tile){
+    var p=this.plan.prefs,q=p.quality||0,cap=[2560,1440,3584,p.pixels||2400][q];
+    var edge=Math.max(96,Math.min(cap,Math.ceil(clamp(Math.ceil(this.bandEdge(tile)),96,4096)*[1.18,.85,1.65,1][q])));
+    if(!this.continuous)return edge*edge;
+    var m=this.margin,r=this.plan.ratios[tile.page-1];
+    var w=Math.round((1-m[2])*1e6)-Math.round(m[0]*1e6);
+    var h=(Math.round(tile.to*1e6)-Math.round(tile.from*1e6))*r;
+    if(!(w>0&&h>0))return 2100000;
+    return Math.min(2100000,edge*Math.ceil(edge*Math.min(w,h)/Math.max(w,h)));
+};
+Ribbon.prototype.leadPixels=function(){
+    if(this.blankCount)return 0;
+    var l=this,top=l.top,h=l.area.h/(l.area.w*l.zoom),ahead=l.direction>0;
+    var edge=ahead?top+h:top,limit=edge,epsilon=(l.continuous?l.plan.prefs.seam*4:0)/(l.area.w*l.zoom)+1e-7;
+    function extendEdge(t){
+        if(ahead&&t.start<=limit+epsilon)limit=Math.max(limit,t.end);
+        if(!ahead&&t.end>=limit-epsilon)limit=Math.min(limit,t.start);
+    }
+    l.tiles.forEach(extendEdge);
+    var ready=l.reserve.slice().sort(function(a,b){return (a.start-b.start)*l.direction;});
+    ready.forEach(extendEdge);
+    return Math.round(Math.abs(limit-edge)*l.area.w*l.zoom);
+};
+Ribbon.prototype.measureAhead=function(page){
+    var l=this,p=l.plan;
+    if(l.measuring)return;
+    var job=l.measuring={page:page};
+    job.abort=call('dimensions',{vol:p.vol,seq:p.seq,stamp:p.stamp,page:page,total:p.total},function(out){
+        if(l.measuring!==job)return;
+        l.measuring=null;
+        if(!l.live||R.strip!==l)return;
+        if(job.take){job.take(out);return;}
+        if(!l.canWarm()||l.loading)return;
+        l.applySizes(out,l.zoom);l.queueWarm(0);
+    },function(msg){
+        if(l.measuring!==job)return;
+        l.measuring=null;
+        if(job.fail)job.fail(msg);
+        else l.sizeRetry=now()+900;
+    },6000);
+};
+Ribbon.prototype.fetchAhead=function(tile,pixels){
+    var l=this,job={id:tile.id,dir:l.direction,pixels:pixels,trace:'warm'+(++ticket),start:now()};
+    l.jobs.push(job);
+    l.stats.maxJobs=Math.max(l.stats.maxJobs,l.jobs.length);
+    job.ok=function(img){
+        if(!l.forget(job,false)){S.release(img);return;}
+        if(l.canWarm()&&!l.buffered(tile.id)&&S.find(l.windowBands(),tile.id)){
+            tile.img=img;l.park(tile);l.reportBuffer();
+        }else S.release(img);
+        l.queueWarm(0);
+    };
+    job.fail=function(){
+        if(!l.forget(job,true))return;
+        l.serialUntil=now()+5000;l.coolUntil=now()+500;
+    };
+    job.timer=setTimeout(job.fail,6500);
+    job.img=l.loadBand(tile,job.trace,{start:job.start},function(img){job.ok(img);},function(k,m){job.fail(k,m);});
 };
 Ribbon.prototype.warm=function(){
     var l=this,p=l.plan;
     if(!l.canWarm()||l.loading)return;
-    l.lastWarmCheck=now();
-    var bands=l.windowBands(),used=0;
-    l.reserve=l.reserve.filter(function(t){
-        if(!S.find(bands,t.id)){S.release(t.img);return false;}
-        used+=t.pixels;return true;
-    });
-    if(l.warming){
-        var nearest=bands[0];
-        if(S.find(bands,l.warming.id)&&(!nearest||l.warming.id===nearest.id||
-            l.warming.dir===l.direction||l.buffered(nearest.id)))return;
-        l.cancelWarm();
+    var t=l.lastWarmCheck=now(),active=t-l.demandAt<550;
+    l.tier(t);
+    var lead=l.leadPixels(),horizon=l.horizon(),fast=active&&l.rate>.25;
+    var remaining=fast?lead*1000/(l.area.h*l.rate):Infinity;
+    // Use the lead already measured by the prefetcher. Trigger once on
+    // entering the deficit; hysteresis avoids an urgent request every frame.
+    if(l.mergeHints()&&fast){
+        var critical=Math.min(500,Math.max(250,horizon*.65));
+        if(!l.lowLead&&remaining<=critical){
+            l.lowLead=true;l.queueHint(true,false);
+        }else if(l.lowLead&&remaining>critical+300)l.lowLead=false;
+    }else l.lowLead=false;
+    var zooming=t<l.zoomUntil,driving=l.driving();
+    // A job must be issued while a slow transfer can still finish. Include
+    // another band of slack for scheduling the next transfer in the pair.
+    var risk=l.continuous&&t>=l.serialUntil&&(zooming||
+        fast&&lead<l.area.h*Math.max(1.5,l.rate*horizon/1000+(driving?1.1:.8)));
+    if(risk&&driving&&remaining<horizon+350)l.frontUntil=t+450;
+    var bands=l.windowBands(),used=l.trimWarm(bands);
+    // Ask for the next batch of PDF dimensions before those pages enter
+    // the raster queue. The foreground can adopt this one metadata request.
+    if(l.continuous&&!p.images&&!l.sizing&&!l.measuring&&t>=l.sizeRetry&&l.tiles.length&&lead>=l.area.h*.5){
+        var edgePage=l.tiles[l.direction>0?l.tiles.length-1:0].page;
+        for(var step=1;step<=3;step++){
+            var nextPage=edgePage+step*l.direction;
+            if(nextPage<1||nextPage>p.total)break;
+            if(!(p.ratios[nextPage-1]>0)){l.measureAhead(nextPage);break;}
+        }
     }
-    function drop(){
-        if(l.warming!==job)return;
-        l.cancelWarm();l.coolUntil=now()+2500;
-    }
-    function measured(out){
-        if(l.warming!==job)return;
-        l.warming=null;
-        if(!l.canWarm()||l.loading)return;
-        l.applySizes(out,l.zoom);l.queueWarm(0);
-    }
-    function done(img){
-        if(l.warming!==job){S.release(img);return;}
-        clearTimeout(job.timer);l.warming=null;
-        if(l.canWarm()&&!l.loading&&S.find(l.windowBands(),tile.id)){
-            tile.img=img;l.park(tile);l.reportBuffer();
-        }else S.release(img);
-        l.queueWarm(0);
-    }
+    var slots=(risk?2:1)-l.fills.length;
+    if(slots<=0)return;
     for(var i=0;i<bands.length;i++){
         var tile=bands[i];
-        if(S.find(l.reserve,tile.id))continue;
-        var job={id:tile.id,dir:l.direction,pixels:0,ok:done,fail:drop};
+        var limit=slots;
+        if(S.find(l.reserve,tile.id)||S.find(l.jobs,tile.id))continue;
         if(p.continuous&&!p.images&&!(p.ratios[tile.page-1]>0)){
-            l.warming=job;
-            job.abort=call('dimensions',{vol:p.vol,seq:p.seq,stamp:p.stamp,page:tile.page,total:p.total},measured,drop,6000);
-            return;
+            if(t>=l.sizeRetry)l.measureAhead(tile.page);
+            continue;
         }
-        // Conservative bound, including one in flight. Render caps detail
-        // at 2.1 MP. For native strips mirror Render's long edge limit.
-        var edge=l.bandEdge(tile);
-        var q=p.prefs.quality||0,cap=[2560,1440,3584,p.prefs.pixels||2400][q];
-        var maxEdge=Math.max(96,Math.min(cap,Math.ceil(clamp(Math.ceil(edge),96,4096)*[1.18,.85,1.65,1][q])));
-        job.pixels=l.continuous?Math.min(2100000,maxEdge*maxEdge):maxEdge*maxEdge;
-        if(job.pixels>l.budget)continue;
-        // Make room only by evicting lower-priority entries. Never ping-pong.
-        for(var k=bands.length-1;k>i&&used+job.pixels>l.budget;k--){
-            var stale=S.find(l.reserve,bands[k].id);
-            if(stale){l.promote(stale.id);used-=stale.pixels;S.release(stale.img);}
+        if(l.jobs.length>=limit){
+            // A reversal may leave both slots serving the trailing side.
+            var stale=null;
+            if(i===0)for(var j=bands.length-1;j>i&&!stale;j--)stale=S.find(l.jobs,bands[j].id);
+            if(!stale||l.jobs.length>limit)continue;
+            used-=stale.pixels;l.forget(stale,true);
         }
-        if(used+job.pixels>l.budget)continue;
-        if(l.reserve.length>=8)return;
-        l.warming=job;
-        l.stats.peak=Math.max(l.stats.peak,4*(used+job.pixels));
-        job.timer=setTimeout(drop,6500);
-        job.trace='warm'+(++ticket);
-        job.img=l.loadBand(tile,job.trace,{start:now()},function(img){job.ok(img);},function(k,m){job.fail(k,m);});
-        return;
+        var pixels=l.cost(tile);
+        if(pixels>l.budget){l.denied++;continue;}
+        for(var k=bands.length-1;k>i&&used+pixels>l.budget;k--){
+            var old=S.find(l.reserve,bands[k].id)||S.find(l.jobs,bands[k].id);
+            if(!old)continue;
+            used-=old.pixels;
+            if(!l.forget(old,true)){l.promote(old.id);S.release(old.img);}
+        }
+        if(used+pixels>l.budget||l.reserve.length+l.jobs.length>=8){l.denied++;break;}
+        used+=pixels;
+        l.fetchAhead(tile,pixels);
+        l.stats.peak=Math.max(l.stats.peak,4*used);
     }
 };
-// Move the request itself to the foreground. Never send a second request
-// for an approaching tile, and give ordinary failures the normal retry UI.
 Ribbon.prototype.claim=function(tile,op,ok,fail){
-    var job=this.warming;
-    if(!job||!job.img||job.id!==tile.id)return false;
-    clearTimeout(job.timer);this.warming=null;
-    job.ok=ok;job.fail=fail;op.reused=true;op.adopted=job.trace;op.images.push(job.img);return true;
+    var job=S.find(this.jobs,tile.id);
+    if(!job)return false;
+    this.forget(job,false);
+    job.ok=ok;job.fail=fail;op.reused=true;op.adopted=job.trace;op.lead=op.start-job.start;
+    op.images.push(job.img);return true;
 };
-
 Ribbon.prototype.snapshot=function(){
-    var line=this,w=line.warming,up=0,down=0,size=w?w.pixels:0;
+    var line=this,up=0,down=0,size=0;
+    line.jobs.forEach(function(job){size+=job.pixels;});
     line.reserve.forEach(function(t){
         size+=t.pixels;
         if(t.end<=line.top+1e-7)up++;else down++;
     });
     line.stats.peak=Math.max(line.stats.peak,size*4);
-    return {up:up,down:down,bytes:size*4,inflight:w&&w.img?1:0};
+    return {up:up,down:down,bytes:size*4,inflight:line.jobs.length};
 };
 Ribbon.prototype.reportBuffer=function(){
-    if(S.logging)S.report('buffer',this.snapshot());
+    if(!S.logging)return;
+    if(this.continuous&&this.lastBuffer&&now()-this.lastBuffer<1500)return;
+    this.lastBuffer=now();S.report('buffer',this.snapshot());
 };
 Ribbon.prototype.freeBuffer=function(){
     this.manualStop=true;this.clearWarm();
@@ -1092,16 +1265,32 @@ Ribbon.prototype.panLimit=function(z){return Math.max(0,this.area.w*(z-1)/2);};
 Ribbon.prototype.bandEdge=function(t){
     return Math.min(this.area.w*this.targetZoom,this.area.w)*Math.max(1,t.end-t.start);
 };
+Ribbon.prototype.sampleRaster=function(){
+    var t=now();
+    if(this.lastRaster&&t-this.lastRaster<(S.logging===2?500:1500))return false;
+    this.lastRaster=t;return true;
+};
 Ribbon.prototype.loadBand=function(t,trace,row,ok,fail){
     var m=this.margin;
     var line=this;
     return imagePage(this.plan.vol,t.page,this.bandEdge(t),trace,t.from,t.to,function(img){
         var load=Math.max(0,row.loadMs-row.requestMs),decode=Math.max(0,row.decodeMs-row.loadMs);
         line.stats.samples++;line.stats.load+=load;line.stats.decode+=decode;
+        line.peak('loadPeak',load);line.peak('decodePeak',decode);
         line.latency=.7*line.latency+.3*clamp(load+decode,1,2000);
-        ok(img);
+        line.slowLoad=Math.max(line.slowLoad*.87,Math.min(1200,load+decode));
+        line.worstRecent=Math.max(line.worstRecent*.94,Math.min(1350,load+decode));
+        if(load+decode>1000)line.serialUntil=now()+2500;
+        // Yield out of the decode microtask while scrolling. Keep the image
+        // in its original job (and budget) until the next task. A reversal
+        // can cancel it or claim it for the visible viewport in the meantime.
+        if(line.continuous&&now()-line.demandAt<200&&/^(warm|fill)/.test(trace)){
+            var cancel=img.cancel;
+            var handle=setTimeout(function(){img.cancel=cancel;ok(img);},0);
+            img.cancel=function(){clearTimeout(handle);S.release(img);};
+        }else ok(img);
     },fail,row,
-        this.continuous?m[0]:undefined,this.continuous?1-m[2]:undefined);
+        this.continuous?m[0]:undefined,this.continuous?1-m[2]:undefined,this.continuous?line:null);
 };
 Ribbon.prototype.applySizes=function(out,z){
     var p=this.plan,anchor=this.tiles.length?this.tiles[0].page-1:p.page-1,old=this.points[anchor];
@@ -1123,7 +1312,7 @@ Ribbon.prototype.visible=function(top,z,until){
         var start=this.points[p-1],ratio=this.heights[p-1];
         // Partition in original page coordinates. Auto crop must not change
         // the meaning of an id when the page is first measured.
-        var parts=Math.max(1,Math.ceil((this.auto?this.plan.ratios[p-1]:ratio)/(this.continuous?.35:1.6)));
+        var parts=Math.max(1,Math.ceil((this.auto&&this.plan.ratios[p-1]||ratio)/(this.continuous?.35:1.6)));
         for(var i=Math.max(0,Math.floor((top-start)/ratio*parts));i<parts;i++){
             var a=start+ratio*i/parts,b=start+ratio*(i+1)/parts;
             if(a>=end-1e-8)break;
@@ -1144,21 +1333,33 @@ Ribbon.prototype.sameWork=function(op,wanted){
     return missing.length===op.missing.length&&missing.every(function(t){return S.find(op.missing,t.id);});
 };
 Ribbon.prototype.build=function(op,ready,error){
-    if(this.measureMissing(op,ready,error)){this.cancelWarm();return;}
+    if(!op.flow&&this.measureMissing(op,ready,error)){op.measured=true;return;}
     var line=this,newTiles=[],v=line.version,top=line.target,z=line.targetZoom,x=line.targetX;
     var tiles=op.tiles=line.visible(top,z),node=line.node||el('div',null,'strip'),width=line.area.w*z;
     var handoff=op.handoff||[],kept=[];
     tiles.forEach(function(tile){
-        var old=line.buffered(tile.id),decoded=S.find(handoff,tile.id);
+        var old=op.flow?S.find(line.tiles,tile.id)||S.find(line.reserve,tile.id):line.buffered(tile.id);
         if(old)tile.img=old.img;
-        else if(decoded){tile.img=decoded.img;kept.push(tile);}
-        else newTiles.push(tile);
+        else if(op.flow){
+            tile.img=el('div',null,'stripBlank');
+            tile.img._blank=true;tile.img._since=now();
+        }else{
+            var decoded=S.find(handoff,tile.id);
+            if(decoded){tile.img=decoded.img;kept.push(tile);}
+            else newTiles.push(tile);
+        }
     });
     handoff.forEach(function(t){if(!S.find(kept,t.id))S.release(t.img);});
-    if(newTiles.length&&line.warming){
-        var claimed=S.find(newTiles,line.warming.id);
-        if(!line.warming.img||!claimed)line.cancelWarm();
-        else{newTiles.splice(newTiles.indexOf(claimed),1);newTiles.unshift(claimed);}
+    if(newTiles.length&&line.jobs.length){
+        var preserveNext=line.continuous&&newTiles.length===1&&line.canWarm()&&S.find(line.jobs,newTiles[0].id);
+        line.jobs.slice().forEach(function(job){
+            var claimed=S.find(newTiles,job.id);
+            if(!claimed){
+                // A handoff used to cancel the very next transfer even
+                // when it was already on its way in the same direction.
+                if(!preserveNext||job.dir!==line.direction)line.forget(job,true);
+            }else{newTiles.splice(newTiles.indexOf(claimed),1);newTiles.unshift(claimed);}
+        });
     }
     op.handoff=null;
     op.missing=kept.length?kept.concat(newTiles):newTiles;
@@ -1168,7 +1369,7 @@ Ribbon.prototype.build=function(op,ready,error){
         if(!line.auto)return;
         var change=false,added={},anchor=line.page(top)-1,offset=top-line.points[anchor];
         tiles.forEach(function(t){
-            if(line.auto[t.page])return;
+            if(t.img._blank||line.auto[t.page])return;
             var m=crop(t.img,line.plan.prefs),s=added[t.page]||(added[t.page]=[.12,.12]);
             // A completely white band supplies no information about either side.
             s[0]=Math.min(s[0],m[0]>=.19?0:m[0]);s[1]=Math.min(s[1],m[2]>=.19?0:m[2]);
@@ -1214,42 +1415,70 @@ Ribbon.prototype.build=function(op,ready,error){
         autoCrop();
         // Reconcile only once all intersecting pieces have decoded. No
         // detach/reinsert for retained images, including on direction change.
-        var needed=line.visible(top,z);
-        if(!sameTiles(needed,tiles)){
+        var needed=op.flow&&!line.auto?tiles:line.visible(top,z);
+        if(needed!==tiles&&!sameTiles(needed,tiles)){
             if(needed.some(function(t){return !S.find(tiles,t.id);})){
                 op.images.forEach(function(i){if(i.cancel)i.cancel();});op.images=[];
                 line.build(op,ready,error);return;
             }
             tiles=tiles.filter(function(t){
                 if(S.find(needed,t.id))return true;
-                if(!line.buffered(t.id))S.release(t.img);
+                if(!t.img._blank&&!line.buffered(t.id))S.release(t.img);
                 return false;
             });
         }
         tiles.forEach(function(t){
             if(S.find(line.reserve,t.id)){
-                line.stats.hits++;S.report('hit',{trace:t.img._trace},true);
-            }else if(line.tiles.length&&!S.find(line.tiles,t.id))line.stats.misses++;
+                line.stats.hits++;
+                if(!line.continuous)S.report('hit',{trace:t.img._trace},true);
+            }else if(line.tiles.length&&!S.find(line.tiles,t.id)){
+                line.stats.misses++;
+                if(t.img._blank){line.stats.blanks++;line.blankCount++;}
+            }
             line.promote(t.id);
         });
-        line.tiles.forEach(function(t){if(!S.find(tiles,t.id))line.park(t);});
-        line.node=node;line.baseTop=top;line.baseX=x;
-        node.style.transform='';node.style.overflow='visible';
+        line.tiles.forEach(function(t){
+            var next=S.find(tiles,t.id);
+            if(!next||t.img._blank&&t.img!==next.img)line.park(t);
+        });
+        // Retain a common pixel origin across band boundaries. During a
+        // drag only entering nodes need layout. Rebase occasionally to keep
+        // compositor coordinates small, and on all geometry changes.
+        var stable=op.flow&&!line.auto&&line.node&&z===line.zoom&&!line.relayout;
+        var distance=stable?(top-line.baseTop)*width:0;
+        var reuse=stable&&Math.abs(distance)<4096;
+        line.node=node;
+        if(!reuse){
+            // A new origin differs by whole pixels, including when reversing.
+            // Lay out the bands first, then publish ONE parent transform in
+            // this same task. Never run a second writer on the moving strip.
+            line.baseTop=stable?line.baseTop+Math.round(distance)/width:top;
+            line.baseX=x;line.offsetX=line.offsetY=0;
+        }
         tiles.forEach(function(t,index){
-            var img=t.img,begin=Math.round((t.start-top)*width),bottom=Math.round((t.end-top)*width);
+            var img=t.img,begin=Math.round((t.start-line.baseTop)*width),bottom=Math.round((t.end-line.baseTop)*width);
+            var old=reuse&&S.find(line.tiles,t.id);
+            if(old&&old.img===img&&begin===old.begin&&bottom-begin===img._piece.dest.h){
+                t.left=old.left;t.begin=begin;return;
+            }
             var sides=line.auto&&line.auto[t.page],span=sides?width/(1-sides[0]-sides[1]):width;
-            var left=Math.round((line.area.w-width)/2+x-(sides?sides[0]*span:0));
+            var left=Math.round((line.area.w-width)/2+line.baseX-(sides?sides[0]*span:0));
             // Automatic cropping must not leak pixels into the side margins below 100%.
             img.style.clipPath=sides&&z<1?'inset(0 '+sides[1]*100+'% 0 '+sides[0]*100+'%)':'';
             img.style.top=begin+'px';img.style.left=left+'px';
             img.style.height=bottom-begin+'px';img.style.width=Math.ceil(span)+'px';
             img._piece={img:img,page:t.page,src:box(0,0,1,1),original:box(line.margin[0],t.from,1-line.margin[0]-line.margin[2],t.to-t.from),
-                dest:box(left,begin,Math.ceil(span),bottom-begin)};
+                dest:box(left+line.offsetX,begin+line.offsetY,Math.ceil(span),bottom-begin)};
             t.left=left;t.begin=begin;
-            if(node.children[index]!==img)node.insertBefore(img,node.children[index]||null);
+            if(img.parentNode!==node)node.insertBefore(img,node.children[index]||null);
         });
-        line.tiles=tiles;line.top=top;line.zoom=z;line.panX=x;
-        line.checkEdges();
+        line.tiles=tiles;line.zoom=z;
+        if(reuse)line.position(top,x);
+        else{
+            node.style.overflow='visible';
+            node.style.transform=line.continuous?'translate3d(0,0,0)':'';
+            line.top=top;line.panX=x;line.checkEdges();
+        }
         ready(node);
     }
     function fail(why,msg){
@@ -1272,11 +1501,17 @@ Ribbon.prototype.build=function(op,ready,error){
     }
 };
 Ribbon.prototype.update=function(moved){
-    var p=this.page(this.top),n=this.plan;
+    var p=this.continuous?this.plan.page:this.page(this.top),n=this.plan;
     if(this.continuous){
         var center=this.top+this.area.h/(2*this.area.w*this.zoom),at=this.page(center);
-        p=!moved||center>=this.points[at-1]+this.heights[at-1]?n.page:at;
-
+        // Moving the paper is immediate. Do not mark a page read (including
+        // the final page) until the band under the reading anchor is visible.
+        this.awaitingPage=false;
+        if(this.blankCount)for(var i=0;i<this.tiles.length;i++){
+            var tile=this.tiles[i];
+            if(tile.img._blank&&tile.start<=center&&tile.end>center){this.awaitingPage=true;break;}
+        }
+        p=!moved||this.awaitingPage||center>=this.points[at-1]+this.heights[at-1]?n.page:at;
     }
     var changed=n.page!==p;
     n.page=p;n.y=this.continuous?0:clamp((this.top-this.points[p-1])/n.ratios[p-1],0,1);
@@ -1289,7 +1524,7 @@ Ribbon.prototype.abort=function(){
     clearTimeout(op.timer);if(op.abort)op.abort();
     op.images.forEach(function(img){if(img.cancel)img.cancel();});
 };
-// Pending input can move ahead. Only a covered viewport may be presented.
+// A continuous viewport is covered by decoded bands or paper-tinted boxes.
 Ribbon.prototype.visualTop=function(){return this.top;};
 Ribbon.prototype.checkEdges=function(){
     var tiles=this.tiles,w=this.area.w*this.zoom,first=tiles[0],last=tiles[tiles.length-1];
@@ -1309,13 +1544,19 @@ Ribbon.prototype.checkEdges=function(){
     }
 };
 Ribbon.prototype.position=function(top,x){
+    var started=S.logging?now():0;
     var dx=Math.round(x-this.baseX),dy=Math.round((this.baseTop-top)*this.area.w*this.zoom);
+    if(this.offsetX===dx&&this.offsetY===dy){
+        this.top=top;this.panX=x;this.checkEdges();return;
+    }
+    this.offsetX=dx;this.offsetY=dy;
     this.node.style.transform='translate3d('+dx+'px,'+dy+'px,0)';
     for(var i=0;i<this.tiles.length;i++){
         var t=this.tiles[i],dest=t.img._piece.dest;
         dest.x=t.left+dx;dest.y=t.begin+dy;
     }
     this.top=top;this.panX=x;this.checkEdges();
+    if(S.logging)this.peak('transformMs',now()-started);
 };
 // The phone plans compressed bands from geometry, independent of client image lifetime.
 Ribbon.prototype.viewport=function(){
@@ -1326,28 +1567,112 @@ Ribbon.prototype.viewport=function(){
         edge:Math.ceil(this.area.w*Math.min(1,this.zoom)),span:this.area.h/(this.area.w*this.zoom),
         x1:Math.round(m[0]*1e6)/1e6,x2:Math.round((1-m[2])*1e6)/1e6,y1:m[1],y2:1-m[3],
         dir:now()-this.demandAt<450?this.direction:idle?0:(this.travelDir||1),
-        start:!this.lastMove,fast:!idle&&(this.fast||this.rate>1)};
+        turn:now()<this.turnUntil,start:!this.lastMove,fast:!idle&&(this.fast||this.rate>1)};
+};
+// There is no history of positions. A pending notification is a bit: its
+// payload is sampled from the live strip only when a transport is available.
+var viewportSerial=0;
+Ribbon.prototype.mergeHints=function(){
+    return this.continuous;
+};
+Ribbon.prototype.clearHints=function(){
+    clearTimeout(this.notifyTimer);this.notifyTimer=null;
+    this.hintQueued=this.hintUrgent=this.hintAnchor=this.lowLead=false;
+    this.sentAt=this.hintDue=this.movingSince=0;
+    this.sentHint='';this.hintZoom=this.zoom;
+};
+Ribbon.prototype.queueHint=function(urgent,anchor){
+    var l=this;
+    if(!l.live||R.strip!==l||!S.alive||!S.online||S.rebinding||S.blocked||document.hidden||
+        !S.reading||S.modal||S.panel&&!anchor||S.ahead===false&&!anchor)return;
+    l.hintQueued=true;
+    if(urgent)l.hintUrgent=true;
+    if(anchor)l.hintAnchor=true;
+    if(l.hintFlight||l.notifyTimer&&!urgent)return;
+    var t=now(),due=l.hintUrgent?t:Math.max(t,(l.sentAt||0)+(l.lowLead?250:300));
+    if(l.notifyTimer&&l.hintDue<=due)return;
+    clearTimeout(l.notifyTimer);l.hintDue=due;
+    l.notifyTimer=setTimeout(function(){
+        l.notifyTimer=null;
+        if(!l.hintQueued||l.hintFlight||R.strip!==l||!l.live||
+            !S.alive||!S.online||S.rebinding||S.blocked||document.hidden||
+            !S.reading||S.busy||S.modal||S.panel&&!l.hintAnchor||l.loading)return;
+        var force=l.hintAnchor,hint=l.viewport(),immediate=l.hintUrgent;
+        l.hintQueued=l.hintUrgent=l.hintAnchor=false;
+        if(!hint&&!force)return;
+        if(!immediate&&JSON.stringify(hint)===l.sentHint&&now()-l.sentAt<1000)return;
+        call('viewport',{viewport:hint,anchor:S.readingAnchor()},
+            function(){},function(){},force?2500:3500);
+    },due-t);
+};
+// A poll or a progress commit can take the current hint and retire the
+// independent timer. A busy link never delays a commit or a heartbeat.
+S.shareViewport=function(op,msg){
+    var l=R.strip;
+    if(!l||!l.live||l.plan!==R.current||!l.continuous)return;
+    if(!msg.viewport||msg.viewport.seq!==l.plan.seq)return;
+    if(l.hintFlight){
+        delete msg.viewport;
+        if(!S.panel)l.hintQueued=true;
+        return;
+    }
+    var hint=l.viewport();
+    if(!hint){delete msg.viewport;return;}
+    var t=now(),key=JSON.stringify(hint);
+    if(op!=='viewport'&&!l.hintUrgent&&key===l.sentHint&&t-l.sentAt<1000){
+        delete msg.viewport;return;
+    }
+    clearTimeout(l.notifyTimer);l.notifyTimer=null;
+    l.hintQueued=l.hintUrgent=l.hintAnchor=false;
+    l.sentHint=key;l.sentAt=t;l.hintZoom=l.zoom;
+    msg.viewport=hint;
+    var id=msg.viewportOrder=++viewportSerial;
+    l.hintFlight=id;
+    return function(ok){
+        if(l.hintFlight!==id)return;
+        l.hintFlight=0;
+        if(!ok)l.sentHint='';
+        if(l.hintQueued&&l.mergeHints())l.queueHint(l.hintUrgent,l.hintAnchor);
+    };
 };
 Ribbon.prototype.reportMove=function(moved){
-    var time=now(),line=this;
+    var time=now(),line=this,turn=false;
     if(moved&&this.top!==this.previousTop){
         var dir=this.top>this.previousTop?1:-1;
+        turn=!!this.travelDir&&dir!==this.travelDir;
+        if(!this.movingSince||time-this.lastMove>350)this.movingSince=time;
         this.fast=!!this.lastMove&&Math.abs(this.top-this.previousTop)*this.area.w*this.zoom>Math.max(8,time-this.lastMove)*1.25;
         this.travelDir=dir;this.lastMove=time;
     }
     this.previousTop=this.top;
+    if(this.mergeHints()){
+        var changed=this.hintZoom!==undefined&&this.hintZoom!==this.zoom;
+        this.hintZoom=this.zoom;
+        this.queueHint(turn||changed,false);
+        return;
+    }
+    // Native long strips retain their cadence.
     if(this.notifyTimer||S.ahead===false)return;
     this.notifyTimer=setTimeout(function(){
         line.notifyTimer=null;
         if(R.strip!==line||!line.live||!S.alive||!S.online||S.busy||S.panel||document.hidden||S.rebinding||line.loading)return;
-        var hint=line.viewport();if(hint)call('viewport',{viewport:hint,anchor:S.readingAnchor()},function(){},function(){},3500);
+        var hint=line.viewport();
+        if(!hint)return;
+        var key=JSON.stringify(hint),t=now();
+        if(key===line.sentHint&&t-line.sentAt<450)return;
+        line.sentHint=key;line.sentAt=t;
+        call('viewport',{viewport:hint,anchor:S.readingAnchor()},function(){},function(){},3500);
     },time-this.demandAt<450?70:135);
 };
 Ribbon.prototype.shown=function(moved,changed){
     var page=this.plan.page,end=this.plan.end;
     this.update(this.continuous&&moved);this.reportMove(moved);
-    if(!this.warming&&(!this.lastWarmCheck||now()-this.lastWarmCheck>90))this.queueWarm();
-    if($('zoomValue'))$('zoomValue').textContent=Math.round(R.zoom*100)+'%';
+    if(this.jobs.length<2&&(!this.lastWarmCheck||now()-this.lastWarmCheck>(this.rate>1?36:65)))this.queueWarm();
+    if(this.shownZoom!==R.zoom){
+        var zoomLabel=$('zoomValue'),zoomText=Math.round(R.zoom*100)+'%';
+        if(zoomLabel&&zoomLabel.textContent!==zoomText)zoomLabel.textContent=zoomText;
+        this.shownZoom=R.zoom;
+    }
     vision.changed(changed);
     if(this.continuous?page!==this.plan.page:moved||end!==this.plan.end||this.command)this.dirty=true;
     if(this.continuous&&this.dirty)this.saveNow();
@@ -1357,6 +1682,127 @@ Ribbon.prototype.shown=function(moved,changed){
         clearTimeout(line.saveTimer);
         if(line.command&&!line.motion&&Math.abs(line.top-line.target)<.00001)line.saveNow();
         else line.saveTimer=setTimeout(function(){line.saveNow();},210);
+    }
+};
+// Manual scrolling stays independent of image completion.
+Ribbon.prototype.present=function(moved){
+    var l=this,started=S.logging?now():0;
+    l.build({flow:true,images:[]},function(){
+        if(S.logging)l.peak('bandMs',now()-started);
+        l.fillVisible();
+        l.shown(moved,true);
+    },function(){l.target=l.top;});
+};
+Ribbon.prototype.cancelFill=function(id){
+    var job=S.find(this.fills,id);
+    if(!job)return;
+    this.fills.splice(this.fills.indexOf(job),1);
+    clearTimeout(job.timer);
+    if(job.img)job.img.cancel();
+};
+Ribbon.prototype.cancelFills=function(){
+    while(this.fills.length)this.cancelFill(this.fills[0].id);
+    if(this.sizing){this.sizing.abort();this.sizing=null;}
+    clearTimeout(this.fillTimer);this.fillTimer=null;
+};
+Ribbon.prototype.fillVisible=function(){
+    var l=this,p=l.plan;
+    if(!l.blankCount||l.loading||!l.live||R.strip!==l||R.batch||l.relayout||l.targetZoom!==l.zoom||
+        !S.reading||!S.online||S.rebinding||S.blocked||S.panel||S.modal||R.temporary||document.hidden)return;
+    var wanted=l.tiles.filter(function(t){return t.img._blank;});
+    if(l.direction<0)wanted.reverse();
+    function retry(marker){
+        if(!l.live||R.strip!==l||!l.blankCount)return;
+        marker._attempts=(marker._attempts||0)+1;
+        marker._retry=now()+Math.min(5000,400*marker._attempts);
+        if(marker._attempts>=3){
+            marker._retry=Infinity;
+            S.toast('部分图片加载失败',0,'重试',function(){
+                if(R.strip!==l||!l.live)return;
+                l.tiles.forEach(function(t){if(t.img._blank)t.img._retry=t.img._attempts=0;});
+                l.fillVisible();
+            });
+        }
+    }
+    function request(tile){
+        var job={id:tile.id,images:[],start:now()},marker=tile.img;
+        l.fills.push(job);
+        function failed(){
+            if(l.fills.indexOf(job)<0)return;
+            l.cancelFill(job.id);retry(marker);l.fillVisible();
+        }
+        function loaded(img){
+            var i=l.fills.indexOf(job);
+            if(i<0){S.release(img);return;}
+            l.fills.splice(i,1);clearTimeout(job.timer);
+            var current=S.find(l.tiles,job.id);
+            if(!current||current.img!==marker||!l.live||R.strip!==l){S.release(img);return;}
+            var ms=Math.max(0,Math.round(now()-marker._since));
+            l.stats.filled++;l.stats.fillMs+=ms;l.stats.fillPeak=Math.max(l.stats.fillPeak,ms);
+            if(ms>=34){
+                var time=now();
+                l.lastWait=time;
+            }
+            // Geometry follows the most recent transform, never the coordinates
+            // or scroll position at the time the request was made.
+            var swapStart=S.logging?now():0;
+            img.style.cssText=marker.style.cssText;
+            img._piece=marker._piece;img._piece.img=img;marker._piece=null;
+            l.node.insertBefore(img,marker);l.node.removeChild(marker);
+            current.img=img;l.blankCount--;
+            if(S.logging)l.peak('swapMs',now()-swapStart);
+            if(l.auto&&!l.auto[current.page])l.present(l.awaitingPage);
+            else{
+                l.fillVisible();
+                if(l.awaitingPage)l.shown(true,false);
+                else if(!l.blankCount)vision.changed(false);
+            }
+            l.queueWarm(0);
+        }
+        job.timer=setTimeout(failed,23000);
+        var adopted=l.claim(tile,job,loaded,failed);
+        // A visible band takes precedence over speculative transfers.
+        while(l.jobs.length+l.fills.length>2)l.forget(l.jobs[l.jobs.length-1],true);
+        job.img=adopted?job.images[0]:l.loadBand(tile,'fill'+(++ticket),{start:job.start},loaded,failed);
+    }
+    function measure(tile){
+        var n=tile.page,job=l.sizing={page:n};
+        function measured(out){
+            if(l.sizing!==job)return;
+            l.sizing=null;
+            if(!l.live||R.strip!==l)return;
+            l.applySizes(out,l.zoom);
+            l.present(true);
+        }
+        function failed(){
+            if(l.sizing!==job)return;
+            l.sizing=null;retry(tile.img);l.fillVisible();
+        }
+        var pending=l.measuring;
+        if(pending&&Math.abs(pending.page-n)<=4){
+            pending.take=measured;pending.fail=failed;
+            job.abort=function(){if(l.measuring===pending){l.measuring=null;pending.abort();}};
+        }else{
+            if(pending){l.measuring=null;pending.abort();}
+            job.abort=call('dimensions',{vol:p.vol,seq:p.seq,stamp:p.stamp,page:n,total:p.total},measured,failed,12000);
+        }
+    }
+    if(l.sizing&&!wanted.some(function(t){return t.page===l.sizing.page;})){
+        l.sizing.abort();l.sizing=null;
+    }
+    for(var i=0;i<wanted.length;i++){
+        var tile=wanted[i];
+        if(S.find(l.fills,tile.id))continue;
+        if(tile.img._retry===Infinity)continue;
+        if(tile.img._retry>now()){
+            if(!l.fillTimer)l.fillTimer=setTimeout(function(){l.fillTimer=null;l.fillVisible();},410);
+            continue;
+        }
+        if(!p.images&&!(p.ratios[tile.page-1]>0)){
+            if(!l.sizing)measure(tile);
+            continue;
+        }
+        if(l.fills.length<2)request(tile);
     }
 };
 Ribbon.prototype.move=function(y,cmd,direct){
@@ -1373,6 +1819,7 @@ Ribbon.prototype.move=function(y,cmd,direct){
         line.direction=line.target>line.top?1:-1;
         line.manualStop=false;
     }
+    var flow=sameScale&&line.continuous&&direct&&!line.motion&&!line.command;
     if(sameScale&&line.tiles.length){
         var first=line.tiles[0],last=line.tiles[line.tiles.length-1],span=line.area.h/(line.area.w*z);
         // A page seam is already known background. Include just that seam
@@ -1384,16 +1831,21 @@ Ribbon.prototype.move=function(y,cmd,direct){
         var low=Math.min(first.start-leading,line.top),high=Math.max(last.end+trailing-span,line.top);
         var safe=clamp(line.target,low,high);
         if(Math.abs(safe-line.target)<1e-8)safe=line.target;
+        if(flow&&safe!==line.target){
+            line.abort();line.present(true);return;
+        }
         if(safe===line.target||direct){
             if(safe===line.target)line.abort();
             var moved=Math.abs(safe-line.top)>1e-8;
             if(moved||line.panX!==line.targetX){
                 // Remove a leaving band right away. The parent clips the
                 // translated strip. The still-visible images never move in DOM.
-                line.tiles=line.tiles.filter(function(t){
-                    if(t.end>safe+1e-8&&t.start<safe+span-1e-8)return true;
-                    line.park(t);return false;
-                });
+                if(first.end<=safe+1e-8||last.start>=safe+span-1e-8){
+                    line.tiles=line.tiles.filter(function(t){
+                        if(t.end>safe+1e-8&&t.start<safe+span-1e-8)return true;
+                        line.park(t);return false;
+                    });
+                }
                 line.position(safe,line.targetX);
                 line.shown(moved,true);
             }
@@ -1428,16 +1880,15 @@ Ribbon.prototype.move=function(y,cmd,direct){
         if(line.loading.z===z&&(!line.loading.tiles||line.sameWork(line.loading,next)||
             direct&&line.loading.missing.length&&line.loading.missing.every(function(t){return S.find(next,t.id);}))){
             line.loading.tail=tail;
-            if(finger){line.loading.finger=true;line.loading.reused=true;S.touchReport.attach(line.loading);}
+            if(finger){line.loading.finger=true;line.loading.reused=true;}
             return;
         }
         line.abort();
     }
+    line.cancelFills();
     vision.stop();
     var op=line.loading={images:[],rows:[],start:now(),trace:'scroll'+(++ticket),z:z,finger:finger,tail:tail};
-    S.touchReport.attach(op);
     function failed(kind,msg){
-        S.touchReport.phase(op,'图带失败');
         if(line.loading!==op)return;
         var dest=line.target;
         line.abort();line.target=line.top;line.targetZoom=line.zoom;line.targetX=line.panX;
@@ -1457,13 +1908,23 @@ Ribbon.prototype.move=function(y,cmd,direct){
         clearTimeout(op.timer);stopHint(op);line.loading=null;
         op.stats={replaceMs:now()-op.start};
         if(op.images.length&&op.stats.replaceMs>=34){
-            line.stats.waits++;line.stats.longest=Math.max(line.stats.longest,op.stats.replaceMs);
+            var waitedAt=now();
+            line.lastWait=waitedAt;
+            line.stats.waits++;line.stats.waitMs+=op.stats.replaceMs;
+            if(line.continuous)line.worstRecent=Math.max(line.worstRecent,Math.min(1350,(op.lead||0)+op.stats.replaceMs));
+            if(op.stats.replaceMs>=100){
+                line.stats.longWaits++;
+            }
+            line.stats.longest=Math.max(line.stats.longest,op.stats.replaceMs);
         }
-        line.queueWarm(0);
+        if(oldZoom!==line.zoom&&line.continuous){
+            line.zoomUntil=now()+1100;
+            if(line.canWarm())line.warm();else line.queueWarm(0);
+        }else line.queueWarm(0);
         if(op.images.length||op.stats.replaceMs>16)S.report('wait',{trace:op.adopted||op.trace,ms:Math.round(op.stats.replaceMs),
-            inputMs:Math.max(0,now()-(S.lastInput||op.start)),gap:line.gapPx});
+            inputMs:Math.max(0,now()-(S.lastInput||op.start)),gap:line.gapPx,
+            lead:op.lead||0,code:oldZoom!==line.zoom?4:op.measured?3:op.adopted?1:op.images.length?2:5});
         else S.report('frame',{trace:op.trace,ms:Math.round(op.stats.replaceMs),gap:line.gapPx},true);
-        S.touchReport.phase(op,'图带已交接');
         var moved=!line.relayout&&oldZoom===line.zoom&&Math.abs(previous-line.top)>.000001;
         line.relayout=false;
         line.shown(moved,moved||oldZoom!==line.zoom||oldX!==line.panX);
@@ -1479,10 +1940,12 @@ Ribbon.prototype.saveNow=function(){
     commit(op,false);
 };
 Ribbon.prototype.pause=function(keep){
+    this.stopTracking();
     if(zoomPending)persistZoom();
+    this.cancelFills();
     if(!keep)this.clearWarm();
     else{clearTimeout(this.wake);this.wake=null;this.cancelWarm();}
-    clearTimeout(this.notifyTimer);this.notifyTimer=null;
+    this.clearHints();
     this.motion=0;
     this.abort();
     if(this.command){S.ack(this.command,'failed','操作已取消');this.command=null;}
@@ -1506,40 +1969,146 @@ Ribbon.prototype.shift=function(screens,cmd){
     tick();return true;
 };
 Ribbon.prototype.scale=function(z,fx,fy){
-    if(this.loading)this.pause();else this.clearWarm();
-    this.manualStop=false;
+    // Zooming out (or magnifying above fill) can keep full-detail neighbours.
+    // Never carry an under-sized decoded band into a larger base resolution.
+    var reuse=this.continuous&&Math.min(1,z)<=Math.min(1,this.zoom);
+    if(this.loading)this.pause(reuse);
+    else if(reuse)this.cancelWarm();
+    else this.clearWarm();
+    this.cancelFills();this.manualStop=false;
     var at=this.target+fy/(S.w*this.targetZoom),mx=this.panLimit(z);
     this.motion=0;
     this.targetX=clamp((this.targetX+S.w/2-fx)*z/this.targetZoom+fx-S.w/2,-mx,mx);
     if(this.continuous){
         var p=this.page(at)-1,dy=at-this.points[p];
         this.reflow(z);at=this.points[p]+dy;
+        if(reuse){
+            var self=this,m=this.margin,dh=1-m[1]-m[3];
+            this.reserve.forEach(function(b){
+                var start=self.points[b.page-1],scale=self.heights[b.page-1]/dh;
+                b.start=start+scale*(b.from-m[1]);b.end=start+scale*(b.to-m[1]);
+            });
+            this.stats.zoomKept+=this.reserve.length;
+        }
+        this.zoomUntil=now()+1100;
     }
     this.targetZoom=z;this.move(at-fy/(S.w*z));
 };
-Ribbon.prototype.pan=function(dx,dy,continuousInput){
+// Use one live measurement window, never a history or a retry queue.
+// Timer polls, pan calls and animation callbacks can stall independently.
+Ribbon.prototype.peak=function(key,value){
+    if(value>this.stats[key])this.stats[key]=value;
+    var w=this.windowStats;
+    if(w&&value>(w[key]||0))w[key]=value;
+};
+Ribbon.prototype.count=function(key){
+    this.stats[key]++;
+    var w=this.windowStats;
+    if(w)w[key]=(w[key]||0)+1;
+};
+Ribbon.prototype.sampleInput=function(t,cost,fallback){
+    if(this.pollAt)this.peak('pollPeak',t-this.pollAt);
+    this.pollAt=t;this.peak('inputMs',cost);
+    if(fallback)this.count('guardPolls');
+};
+Ribbon.prototype.sendMotion=function(t){
+    var w=this.windowStats;
+    this.windowStats=null;
+    if(!w||!S.logging||!w.frames)return;
+    w.ms=Math.max(0,t-this.windowAt);w.peak=w.panPeak||0;
+    w.leadPx=this.leadPixels();w.denied=this.denied;w.brakes=this.brakes;
+    w.hits=this.stats.hits;w.misses=this.stats.misses;w.bytes=this.stats.peak;
+    w.inflight=this.jobs.length;w.zoom=Math.round(this.zoom*100);
+    S.report('scroll',w);
+};
+Ribbon.prototype.observeFrame=function(t){
+    var delta=t-this.frameAt,w=this.windowStats,ready=this.readyForMotion();
+    if(delta>0){
+        this.count('frameCount');
+        if(w&&delta>=w.framePeak)w.dir=this.direction;
+        this.peak('framePeak',delta);
+        if(delta>=34)this.count('frameLate');
+        if(delta>=50&&delta<95){
+            this.count('shortFrames');this.peak('shortPeak',delta);
+            if(this.frameReady&&ready)this.count('readyShort');
+        }
+        if(delta>=95){
+            this.count('frameStalls');
+            if(this.frameReady&&ready){
+                this.count('readyStalls');this.peak('readyPeak',delta);
+            }
+        }
+    }
+    this.frameReady=ready;this.frameAt=t;
+};
+Ribbon.prototype.stopTracking=function(){
+    var t=now();
+    // Release can be observed by the guard before the delayed frame. In
+    // that case measure only the portion spent actively scrolling.
+    var delay=t-this.frameAt;
+    if(this.sampling&&S.logging&&delay>=50&&t-this.statLast<(delay>=95?95:50))this.observeFrame(t);
+    this.sampling=null;
+    this.statLast=this.pollAt=0;
+    this.sendMotion(t);
+};
+Ribbon.prototype.trackFrames=function(t,source){
+    var line=this;
+    if(line.windowStats&&line.windowStats.source!==source)line.stopTracking();
+    if(!line.windowStats){
+        line.windowAt=t;
+        line.windowStats={source:source,frames:0,blocked:0,gap:0,framePeak:0,frameLate:0,
+            guardPolls:0,frameStalls:0,readyStalls:0,panStalls:0,shortFrames:0,readyShort:0,shortPeak:0};
+    }
+    var w=line.windowStats;
+    w.frames++;if(line.loading)w.blocked++;
+    w.gap=Math.max(w.gap,line.gapPx);
+    if(line.statLast){
+        var step=t-line.statLast;
+        line.peak('panPeak',step);
+        if(step>=95)line.count('panStalls');
+    }
+    line.statLast=t;
+    if(line.sampling)return;
+    if(source!==1&&!line.pollAt)line.pollAt=t;
+    line.frameAt=t;line.frameReady=line.readyForMotion();
+    line.sampling=sample;
+    function sample(){
+        if(line.sampling!==sample)return;
+        if(!line.live||R.strip!==line||document.hidden||S.panel||S.modal||!S.logging){
+            line.stopTracking();return;
+        }
+        var time=now(),held=S.motionActive&&S.motionActive();
+        // A delayed callback can run BEFORE the input callback. Do not
+        // classify it as idle just because the last pan was >95 ms ago.
+        if(time-line.statLast>=95&&(!held||source===1&&time-line.frameAt<95)){
+            line.stopTracking();return;
+        }
+        line.observeFrame(time);
+        if(line.windowStats&&time-line.windowAt>=1200)line.sendMotion(time);
+        frame(sample);
+    }
+    frame(sample);
+};
+Ribbon.prototype.readyForMotion=function(){
+    return !this.blankCount&&!this.loading&&!this.gapPx&&this.tiles.length>0;
+};
+Ribbon.prototype.pan=function(dx,dy,continuousInput,axisRate){
     var l=this,t=now();
     if(continuousInput&&dy&&l.targetZoom===l.zoom){
         var dir=dy<0?1:-1,elapsed=t-l.demandAt,reversed=dir!==l.direction;
-        var velocity=1000*Math.abs(dy)/(l.area.h*clamp(elapsed,8,48));
+        // A fast frame can be shorter than the touch filter's 8 ms floor.
+        // The axis already has a calibrated speed in screens per second.
+        var velocity=axisRate||1000*Math.abs(dy)/(l.area.h*clamp(elapsed,8,48));
         l.rate=clamp(reversed||elapsed>300?velocity:l.rate*.72+velocity*.28,0,8);
+        if(l.rate<1.6)l.fastSince=0;
+        else if(!l.fastSince||elapsed>300||reversed)l.fastSince=t;
         l.demandAt=t;l.direction=dir;
+        if(reversed){l.turnUntil=t+850;l.frontUntil=0;}
         if(reversed||elapsed>300){l.manualStop=false;l.queueWarm(0);}
         if(reversed&&l.loading&&l.loading.z===l.zoom&&!l.relayout&&
             (l.target-l.top)*dir<0){l.abort();l.target=l.top;}
     }
-    if(continuousInput&&S.logging){
-        var source=continuousInput==='finger'?1:continuousInput==='axis'?2:3;
-        if(!l.statAt||t-l.statAt>=750||source!==l.statSource){
-            if(l.statFrames)S.report('scroll',{source:l.statSource,frames:l.statFrames,blocked:l.statBlocked,
-                peak:l.statPeak,gap:l.statGap,ms:Math.round(t-l.statAt),zoom:Math.round(l.zoom*100)});
-            l.statAt=t;l.statSource=source;l.statFrames=l.statBlocked=l.statPeak=l.statGap=0;
-        }
-        l.statFrames++;
-        if(l.loading)l.statBlocked++;
-        if(l.statLast&&t-l.statLast<750)l.statPeak=Math.max(l.statPeak,Math.round(t-l.statLast));
-        l.statLast=t;l.statGap=Math.max(l.statGap,l.gapPx);
-    }
+    if(continuousInput&&S.logging)l.trackFrames(t,continuousInput==='finger'?1:continuousInput==='axis'?2:3);
     if(continuousInput==='finger'){
         var width=S.w*l.targetZoom,mxFinger=l.panLimit(l.targetZoom);
         l.targetX=clamp(l.targetX+dx,-mxFinger,mxFinger);
@@ -1548,28 +2117,30 @@ Ribbon.prototype.pan=function(dx,dy,continuousInput){
         if((from-l.top)*dy>0)from=l.top;
         var span=l.area.h/width;
         dy=clamp(dy,(from-l.top-span)*width,(from-l.top+span)*width);
-        l.move(from-dy/width,null,'finger');return;
+        l.move(from-dy/width,null,'finger');
+        if(S.logging)l.peak('moveMs',now()-t);
+        return;
     }
     var mx=l.panLimit(l.targetZoom);
     // Both controller sources already run on the frame clock.
     var sampled=!!continuousInput;
-    // Ease up only when the next band is still being decoded. Never queue
-    // unapplied controller deltas or advance into uncovered pixels.
-    if(sampled&&dy&&l.warming&&l.warming.dir===l.direction&&l.tiles.length&&!l.loading&&l.latency>90){
+    // Only native long-strip mode still paces movement against a decode.
+    if(!l.continuous&&sampled&&dy&&l.jobs.length&&l.tiles.length&&!l.loading&&l.rate>0){
         var first=l.tiles[0],last=l.tiles[l.tiles.length-1];
         var remaining=(dy<0?last.end-l.top:l.top-first.start)*l.area.w*l.zoom-(dy<0?l.area.h:0);
-        if(remaining>Math.abs(dy)&&l.rate>0){
-            var leadPx=l.rate*l.area.h*Math.min(.48,l.latency/1000);
-            if(remaining<leadPx){
-                var ahead=l.windowBands()[0];
-                if(ahead&&ahead.id===l.warming.id)dy*=clamp(remaining/leadPx,.55,1);
+        if(remaining>Math.abs(dy)&&remaining<l.rate*l.area.h*.12){
+            var next=l.windowBands()[0],job=next&&S.find(l.jobs,next.id);
+            if(job&&t-job.start+remaining*1000/(l.rate*l.area.h)<l.latency){
+                dy*=.9+.1*remaining/(l.rate*l.area.h*.12);l.brakes++;
             }
         }
     }
     l.targetX=clamp((sampled?l.panX:l.targetX)+dx,-mx,mx);
-    l.move((sampled?l.top:l.target)-dy/(S.w*l.targetZoom),null,!!continuousInput);
+    l.move((sampled?l.top:l.target)-dy/(S.w*l.targetZoom),null,!!continuousInput||l.continuous);
+    if(sampled&&S.logging)l.peak('moveMs',now()-t);
 };
 Ribbon.prototype.brake=function(continuing){
+    this.stopTracking();
     if(this.motion||this.command||this.targetZoom!==this.zoom||this.relayout)return;
     // A new touch may reuse an in-flight decode. Reversal cancels stale demand.
     if(continuing&&this.loading&&this.loading.finger)return;
@@ -1629,6 +2200,7 @@ function abandonView(){
     view=null;shade.classList.remove('tryView');
 }
 function closePanel(){
+    if(S.placeNotice)S.placeNotice();
     var previous=S.panel;
     if(cropEdit)cropEdit.finish();
     clearTimeout(panelTimer);stopDrag();if(unbindBar)unbindBar();barChanged=false;
@@ -1703,7 +2275,6 @@ function scrub(value,selecting){
     if(!selecting)return;
     barChanged=true;clearTimeout(panelTimer);
     $('targetPage').textContent=fine+caption;
-    S.touchReport.rail(t,page,!!fine);
 }
 function jumpBar(){
     if(!barChanged){closePanel();return;}
@@ -1714,11 +2285,11 @@ function jumpBar(){
         req.image=p.images[req.page-1];
     }
     if(S.busy||R.saving||R.retrySave||R.unsent||R.conflict||!S.online||S.rebinding||S.blocked){
-        S.touchReport.status('未提交 · 等待同步');S.toast('请等当前页确认后重试');return;
+        S.toast('请等当前页确认后重试');return;
     }
     closePanel();
-    if(p.page===req.page&&Math.abs((req.y||0)-p.y)<=.00001){S.touchReport.status('原地 · 未提交');return;}
-    S.touchReport.status('提交 1 次 · '+req.page);open(req);
+    if(p.page===req.page&&Math.abs((req.y||0)-p.y)<=.00001){return;}
+    open(req);
 }
 var unbindBar;
 function stopDrag(){
@@ -1729,7 +2300,7 @@ function stopDrag(){
 }
 function cancelScrub(reason){
     if(S.panel==='tools'&&(drag||barChanged)){
-        S.touchReport.cancel(typeof reason==='string'?reason:'布局变化');closePanel();
+        closePanel();
     }
 }
 function bindBar(bar){
@@ -1771,7 +2342,6 @@ function bindBar(bar){
         var t=e.touches?e.touches[0]:e,pt=S.point(t),r=S.rect($('track'));
         if(!(r.width>0&&R.current.total>0))return;
         var type=source(e);
-        S.touchReport.start('滑条',({pointer:'指针',touch:'触摸',click:'点击',mouse:'鼠标'})[type]);
         drag={bar:bar,type:type,rail:r,area:S.area,id:e.touches?t.identifier:e.pointerId,y:pt.y,x:pt.x,k:0,fine:false};
         if(type==='pointer'&&bar.setPointerCapture)try{bar.setPointerCapture(drag.id);}catch(ignore){}
         focus(0);if(!track(pt))cancelScrub('轨道无效');
@@ -1780,7 +2350,7 @@ function bindBar(bar){
         if(!drag||source(e)!==drag.type)return;
         if(e.touches&&e.touches.length>1){cancelScrub('第二指');return;}
         var pt=point(e);if(!pt)return;
-        consume(e);S.touchReport.move();if(!track(pt))cancelScrub('轨道失效');
+        consume(e);if(!track(pt))cancelScrub('轨道失效');
     }
     function up(e){
         if(!drag||source(e)!==drag.type)return;
@@ -1788,13 +2358,13 @@ function bindBar(bar){
         if(!pt){if(e.changedTouches&&!e.touches.length)cancelScrub('触点中断');return;}
         consume(e);
         if(!track(pt)){cancelScrub('轨道失效');return;}
-        S.touchReport.release();stopDrag();jumpBar();
+        stopDrag();jumpBar();
     }
     function outside(e){
         if(!drag)return;
         if(e.touches&&e.touches.length>1||source(e)==='pointer'&&(e.isPrimary===false||drag.type==='pointer'&&e.pointerId!==drag.id)){
             consume(e);cancelScrub('第二指');
-        }else if(source(e)!==drag.type){S.touchReport.alias(source(e));consume(e);}
+        }else if(source(e)!==drag.type){consume(e);}
     }
     function cancelEvent(e){
         if(drag&&drag.type===source(e)&&(e.pointerId===undefined||drag.id===e.pointerId))cancelScrub('事件中断');
@@ -1895,7 +2465,7 @@ function keypad(){
         if(locked||go.disabled||S.panel!=='digits'||p!==R.current)return;
         locked=true;barChanged=true;barValue=+raw;
         if(strip)barValue=clamp(R.strip.points[+raw-1]/Math.max(.000001,R.strip.max()),0,1);
-        S.touchReport.start('数字','确认');jumpBar();
+        jumpBar();
         if(S.panel==='digits')locked=false;
     },'primary');
     show();focus(0);
@@ -1911,6 +2481,7 @@ S.paperColor=function(i){return ['#000000','#252627','#555555','#d6d6d6','#fffff
 S.paintPaper=function(){
     paper.style.backgroundColor=S.paperColor(prefs().paper);
     paper.style.setProperty('--paper',paper.style.backgroundColor);
+    paper.style.setProperty('--bandTint',['#101112','#303132','#606060','#cbcbcb','#f2f2f2','#dcd3be'][prefs().paper]||'#101112');
 };
 S.swatch=function(b,n){
     var dot=el('i',null,'paperChip');dot.style.backgroundColor=S.paperColor(n);
@@ -2225,7 +2796,6 @@ function panelAction(action){
         else if(action==='down'){if(!barChanged)focus(cursor===controls.length-1?0:1);}
         else if(cursor===0){
             var step=action==='left'||action==='out'?-1:1;
-            if(!barChanged)S.touchReport.start('滑条','手柄');
             if(stripMode()){
                 var l=R.strip,n=clamp(l.page(l.max()*barValue)-1+step,0,R.current.total-1);
                 scrub(l.points[n]/Math.max(.000001,l.max()),true);
@@ -2240,11 +2810,13 @@ S.extend(S,{open:open,exit:exit,retry:retry,turn:turn,physical:physical,zoom:zoo
     hold:vision.hold,resetZoom:resetZoom,redraw:redraw,dual:dual,mark:mark,resize:resize,toolbar:toolbar,closePanel:closePanel,
     directory:directory,marks:marks,settings:settings,panelAction:panelAction,conflict:conflict,retryPosition:retryPosition,
     rememberTurn:rememberTurn,resumeTurn:resumeTurn,boundary:boundary,cancel:cancel,item:item,getPrefs:prefs,number:number,detach:detach,attached:attached});
-S.listen(window,'pagehide',function(){
-    S.stopGlide();S.touchReport.enable(false);stopHint(hintOwner);R.returnPoint=null;cancel('pagehide');stopDrag();if(unbindBar)unbindBar();clearTimeout(panelTimer);clearTimeout(numberTimer);vision.reset();
+S.closeReadingWindow=function(){
+    var reviewed=auditExit();
+    S.stopGlide();stopHint(hintOwner);R.returnPoint=null;cancel('pagehide');stopDrag();if(unbindBar)unbindBar();clearTimeout(panelTimer);clearTimeout(numberTimer);vision.reset();
     stopFlight(false);
     if(R.strip)R.strip.destroy();dispose(surface.firstChild);
     R.strip=R.current=R.queue=R.retrySave=R.manualReceipt=R.waiting=R.conflict=null;
     view=failed=null;controls=[];S.cacheReport(true);
-});
+    return reviewed();
+};
 }(window.Shelf));
